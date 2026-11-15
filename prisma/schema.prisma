@@ -1,0 +1,536 @@
+generator client {
+ provider = "prisma-client-js"
+}
+
+datasource db {
+  provider="mysql"
+  url= env("DATABASE_URL")
+}
+
+
+// ============================================================
+// ENUMS
+// ============================================================
+
+enum UserRole {
+  OWNER
+  ADMIN
+  SALES_MANAGER
+  SALES_AGENT
+}
+
+enum UserStatus {
+  ACTIVE
+  INVITED
+  SUSPENDED
+}
+
+enum LeadStatus {
+  INQUIRY
+  QUALIFIED
+  SERIOUS
+  VIEWING
+  NEGOTIATION
+  WON
+  LOST
+  ARCHIVED
+}
+
+enum PropertyType {
+  APARTMENT
+  VILLA
+  TOWNHOUSE
+  TWIN_HOUSE
+  CHALET
+  DUPLEX
+  STUDIO
+  OFFICE
+  SHOP
+  LAND
+  OTHER
+}
+
+enum PropertyStatus {
+  AVAILABLE
+  RESERVED
+  SOLD
+  RENTED
+  INACTIVE
+}
+
+enum InteractionType {
+  CALL
+  WHATSAPP
+  EMAIL
+  MEETING
+  NOTE
+}
+
+enum FollowUpStatus {
+  PENDING
+  COMPLETED
+  CANCELLED
+  OVERDUE
+}
+
+enum LeadPropertyInteractionType {
+  SHARED
+  VIEWED
+  INTERESTED
+  NOT_INTERESTED
+  VIEWING_SCHEDULED
+  VIEWING_COMPLETED
+  REJECTED
+  RESERVED
+}
+
+enum PartnerType {
+  BROKER
+  DEVELOPER
+  AGENCY
+  OWNER
+  OTHER
+}
+
+enum CommissionType {
+  PERCENTAGE
+  FIXED
+}
+
+enum MatchStatus {
+  SUGGESTED
+  CONTACTED
+  INTERESTED
+  REJECTED
+  CONVERTED
+}
+
+
+// ============================================================
+// COMPANY
+// ============================================================
+
+model Company {
+  id       Int     @id @default(autoincrement())
+  name     String @unique
+  email    String? @unique
+  phone    String?
+  website  String?
+  isActive Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deletedAt DateTime?
+
+  users        User[]
+  leads        Lead[]
+  properties   PropertyCompany[]
+  leadSources  LeadSource[]
+  areas        Area[]
+  followUps    FollowUp[]
+  interactions Interaction[]
+
+  propertyInteractions LeadPropertyInteraction[]
+
+  @@index([isActive])
+  @@index([deletedAt])
+}
+
+
+// ============================================================
+// USER
+// ============================================================
+
+model User {
+  id        Int @id @default(autoincrement())
+  companyId Int
+
+  name     String @unique
+  email    String
+  password String
+
+  role   UserRole   @default(SALES_AGENT)
+  status UserStatus @default(ACTIVE)
+
+  lastLoginAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deletedAt DateTime?
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  ownedLeads Lead[] @relation("LeadOwner")
+  createdLeads Lead[] @relation("LeadCreator")
+
+  interactions Interaction[]
+  followUps FollowUp[]
+
+  createdProperties Property[] @relation("PropertyCreator")
+
+  propertyInteractions LeadPropertyInteraction[]
+
+  @@unique([companyId, email])
+  @@index([companyId])
+  @@index([companyId, role])
+  @@index([companyId, status])
+}
+
+
+// ============================================================
+// LEAD SOURCE
+// ============================================================
+
+model LeadSource {
+  id        Int @id @default(autoincrement())
+  companyId Int
+
+  name     String
+  isActive Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  leads Lead[]
+
+  @@unique([companyId, name])
+  @@index([companyId, isActive])
+}
+
+
+// ============================================================
+// AREA
+// ============================================================
+
+model Area {
+  id        Int @id @default(autoincrement())
+  companyId Int
+
+  name    String
+  city    String?
+  country String?
+
+  isActive Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  leadPreferences   LeadPreferredArea[]
+  propertyLocations Property[]
+
+  @@unique([companyId, name])
+  @@index([companyId, city])
+  @@index([companyId, isActive])
+}
+
+
+// ============================================================
+// LEAD
+// ============================================================
+
+model Lead {
+  id        Int @id @default(autoincrement())
+  companyId Int
+  ownerId   Int?
+  createdBy Int?
+  name  String
+  phone String
+  email String?
+  sourceId Int?
+  status LeadStatus @default(INQUIRY)
+  budgetMin Decimal? @db.Decimal(15, 2)
+  budgetMax Decimal? @db.Decimal(15, 2)
+  propertyType PropertyType?
+  bedroomsMin Int?
+  bedroomsMax Int?
+  notes String? @db.Text
+  lastContactAt  DateTime?
+  nextFollowUpAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deletedAt DateTime?
+  
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  owner User? @relation("LeadOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+
+  creator User? @relation("LeadCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+
+  source LeadSource? @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+
+  preferredAreas LeadPreferredArea[]
+
+  interactions Interaction[]
+  followUps FollowUp[]
+
+  propertyInteractions LeadPropertyInteraction[]
+  matches LeadPropertyMatch[]
+
+  @@index([companyId])
+  @@index([companyId, status])
+  @@index([companyId, sourceId])
+  @@index([companyId, ownerId])
+  @@index([companyId, nextFollowUpAt])
+  @@index([budgetMin, budgetMax])
+  @@index([phone])
+  @@index([deletedAt])
+}
+
+
+// ============================================================
+// LEAD PREFERRED AREAS
+// ============================================================
+
+model LeadPreferredArea {
+  id Int @id @default(autoincrement())
+
+  leadId Int
+  areaId Int
+
+  createdAt DateTime @default(now())
+
+  lead Lead @relation(fields: [leadId], references: [id], onDelete: Cascade)
+
+  area Area @relation(fields: [areaId], references: [id], onDelete: Cascade)
+
+  @@unique([leadId, areaId])
+  @@index([leadId])
+  @@index([areaId])
+}
+
+
+// ============================================================
+// PROPERTY
+// ============================================================
+
+model Property {
+  id Int @id @default(autoincrement())
+
+  title       String
+  description String? @db.Text
+
+  price Decimal @db.Decimal(15, 2)
+
+  areaId Int
+
+  propertyType PropertyType
+
+  bedrooms  Int?
+  bathrooms Int?
+
+  sizeSqm Decimal? @db.Decimal(10, 2)
+
+  status PropertyStatus @default(AVAILABLE)
+
+  createdBy Int?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deletedAt DateTime?
+
+  area Area @relation(fields: [areaId], references: [id], onDelete: Restrict)
+
+  creator User? @relation("PropertyCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+
+  companies PropertyCompany[]
+
+  images PropertyImage[]
+
+  matches LeadPropertyMatch[]
+
+  interactions LeadPropertyInteraction[]
+
+  @@index([areaId])
+  @@index([propertyType])
+  @@index([price])
+  @@index([status])
+  @@index([areaId, propertyType, price])
+  @@index([deletedAt])
+}
+
+
+// ============================================================
+// COMPANY <-> PROPERTY
+// ============================================================
+
+model PropertyCompany {
+  id Int @id @default(autoincrement())
+
+  companyId  Int
+  propertyId Int
+
+  partnerType PartnerType @default(AGENCY)
+
+  commissionType  CommissionType?
+  commissionValue Decimal? @db.Decimal(15, 2)
+
+  notes String? @db.Text
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, propertyId])
+  @@index([companyId])
+  @@index([propertyId])
+}
+
+
+// ============================================================
+// PROPERTY IMAGE
+// ============================================================
+
+model PropertyImage {
+  id Int @id @default(autoincrement())
+
+  propertyId Int
+
+  url      String
+  publicId String?
+
+  sortOrder Int @default(0)
+
+  createdAt DateTime @default(now())
+
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+
+  @@index([propertyId])
+  @@index([propertyId, sortOrder])
+}
+
+
+// ============================================================
+// INTERACTION
+// ============================================================
+
+model Interaction {
+  id Int @id @default(autoincrement())
+
+  companyId Int
+  leadId    Int
+  userId    Int
+
+  type InteractionType
+
+  content String @db.Text
+
+  createdAt DateTime @default(now())
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  lead Lead @relation(fields: [leadId], references: [id], onDelete: Cascade)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
+  @@index([leadId])
+  @@index([userId])
+  @@index([leadId, createdAt])
+}
+
+
+// ============================================================
+// FOLLOW UP
+// ============================================================
+
+model FollowUp {
+  id Int @id @default(autoincrement())
+
+  companyId Int
+  leadId    Int
+  userId    Int
+
+  dueAt DateTime
+
+  status FollowUpStatus @default(PENDING)
+
+  notes String? @db.Text
+
+  completedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  lead Lead @relation(fields: [leadId], references: [id], onDelete: Cascade)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
+  @@index([leadId])
+  @@index([userId])
+  @@index([companyId, status, dueAt])
+}
+
+
+// ============================================================
+// LEAD <-> PROPERTY INTERACTION
+// ============================================================
+
+model LeadPropertyInteraction {
+  id Int @id @default(autoincrement())
+
+  companyId  Int
+  leadId     Int
+  propertyId Int
+  userId     Int?
+
+  type LeadPropertyInteractionType
+
+  notes String? @db.Text
+
+  createdAt DateTime @default(now())
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  lead Lead @relation(fields: [leadId], references: [id], onDelete: Cascade)
+
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([companyId])
+  @@index([leadId])
+  @@index([propertyId])
+  @@index([leadId, propertyId])
+  @@index([leadId, createdAt])
+}
+
+
+// ============================================================
+// LEAD <-> PROPERTY MATCH
+// ============================================================
+
+model LeadPropertyMatch {
+  id Int @id @default(autoincrement())
+
+  leadId     Int
+  propertyId Int
+
+  score Decimal? @db.Decimal(5, 2)
+
+  status MatchStatus @default(SUGGESTED)
+
+  reason String? @db.Text
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  lead Lead @relation(fields: [leadId], references: [id], onDelete: Cascade)
+
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+
+  @@unique([leadId, propertyId])
+  @@index([leadId])
+  @@index([propertyId])
+  @@index([score])
+  @@index([status])
+}
