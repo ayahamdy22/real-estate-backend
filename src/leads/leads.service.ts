@@ -1,44 +1,90 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
-import { PrismaService } from '../prisma/prisma.service'; // اتأكدي من مسار خدمة البرايزما عندك
+import { Injectable } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
 import { CreateLeadDto } from './dto/create-lead.dto';
 import { UpdateLeadDto } from './dto/update-lead.dto';
+import { AppError } from '../common/errors/app.error';
+import { PrismaApiFeatures } from '../common/utils/prisma-api-features';
 
 @Injectable()
-class LeadsService {
+export class LeadsService {
   constructor(private prisma: PrismaService) {}
 
-  // 1. إنشاء عميل جديد خاص بشركة معينة
+  // create new lead
   async create(
     companyId: number,
     userId: number,
     createLeadDto: CreateLeadDto,
   ) {
+    const existingLead = await this.prisma.lead.findFirst({
+      where: {
+        companyId,
+        deletedAt: null,
+        OR: [
+          { phone: createLeadDto.phone },
+          ...(createLeadDto.email ? [{ email: createLeadDto.email }] : []),
+        ],
+      },
+      include: {
+        owner: { select: { name: true } },
+      },
+    });
+
+    if (existingLead) {
+      const ownerName = existingLead.owner?.name || 'another agent';
+      throw new AppError(
+        `A lead with this phone or email already exists (${existingLead.name}), assigned to ${ownerName}`,
+        409,
+      );
+    }
+
+    // create if not exist
     return this.prisma.lead.create({
       data: {
         ...createLeadDto,
         companyId,
-        createdBy: userId, // الموظف اللي أضاف العميل
-        ownerId: createLeadDto.ownerId || userId, // لو متحددش موظف مسؤول، بيبقى هو اللي أضافه
+        createdBy: userId,
+        ownerId: createLeadDto.ownerId || userId,
       },
     });
   }
 
-  // 2. جلب كل عملاء الشركة فقط (مع إمكانية البحث أو الفلترة البسيطة)
-  async findAll(companyId: number) {
-    return this.prisma.lead.findMany({
-      where: {
-        companyId,
-        deletedAt: null, // بنستبعد العملاء المحذوفين (Soft Delete)
-      },
-      include: {
-        owner: { select: { id: true, name: true, email: true } },
-        source: { select: { id: true, name: true } },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
+  async findAll(companyId: number, query: Record<string, any>) {
+    const features = new PrismaApiFeatures(query)
+      .filter(['name', 'phone', 'email']) // الحقول المسموح فيها بالبحث النصي (?search=...)
+      .sort()
+      .paginate()
+      .build();
+
+    const whereCondition = {
+      ...features.where,
+      companyId,
+      deletedAt: null,
+    };
+
+    const [leads, total] = await Promise.all([
+      this.prisma.lead.findMany({
+        where: whereCondition,
+        orderBy: features.orderBy,
+        skip: features.skip,
+        take: features.take,
+        include: {
+          owner: { select: { id: true, name: true, email: true } },
+          source: { select: { id: true, name: true } },
+        },
+      }),
+      this.prisma.lead.count({ where: whereCondition }),
+    ]);
+
+    return {
+      status: 'success',
+      results: leads.length,
+      total,
+      page: Number(query.page) || 1,
+      totalPages: Math.ceil(total / features.take),
+      data: leads,
+    };
   }
 
-  // 3. جلب عميل معين مع التأكد إنه يخص نفس الشركة
   async findOne(companyId: number, id: number) {
     const lead = await this.prisma.lead.findFirst({
       where: { id, companyId, deletedAt: null },
@@ -51,15 +97,13 @@ class LeadsService {
     });
 
     if (!lead) {
-      throw new NotFoundException(`Lead with ID ${id} not found`);
+      throw new AppError(`Lead with ID ${id} not found`, 404);
     }
 
     return lead;
   }
 
-  // 4. تعديل بيانات عميل
   async update(companyId: number, id: number, updateLeadDto: UpdateLeadDto) {
-    // التأكد إن العميل موجود ويخص الشركة أولاً
     await this.findOne(companyId, id);
 
     return this.prisma.lead.update({
@@ -68,7 +112,6 @@ class LeadsService {
     });
   }
 
-  // 5. حذف عميل (Soft Delete أفضل practices عشان الداتا ما تروحش نهائي)
   async remove(companyId: number, id: number) {
     await this.findOne(companyId, id);
 
@@ -78,5 +121,3 @@ class LeadsService {
     });
   }
 }
-
-export { LeadsService };

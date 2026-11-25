@@ -1,27 +1,40 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-// import { PropertyStatus } from '@prisma/client';
-import type { CreatePropertyDto } from './dto/create-property.dto';
-import type { FilterPropertyDto } from './dto/filter-property.dto';
-// import { contains } from 'class-validator';
+import { CreatePropertyDto } from './dto/create-property.dto';
+import { UpdatePropertyDto } from './dto/update-property.dto';
+import { FilterPropertyDto } from './dto/filter-property.dto';
+import { PrismaApiFeatures } from '../common/utils/prisma-api-features';
+import { AppError } from '../common/errors/app.error';
 
 @Injectable()
 export class PropertiesService {
   constructor(private prisma: PrismaService) {}
 
   async create(companyId: number, userId: number, dto: CreatePropertyDto) {
+    const area = await this.prisma.area.findFirst({
+      where: { id: Number(dto.areaId), companyId },
+    });
+
+    if (!area) {
+      throw new AppError(
+        `Area with ID ${dto.areaId} not found in your company`,
+        404,
+      );
+    }
+
     const { images, ...propertyData } = dto;
+
     return this.prisma.property.create({
       data: {
         ...propertyData,
+        areaId: Number(dto.areaId),
         createdBy: userId,
         companies: {
           create: {
-            companyId: companyId,
+            companyId,
             partnerType: 'AGENCY',
           },
         },
-
         images:
           images && images.length > 0
             ? { create: images.map((url) => ({ url })) }
@@ -34,48 +47,104 @@ export class PropertiesService {
     });
   }
 
-  async findAllByCompany(companyId: number, filters: FilterPropertyDto) {
-    const { propertyType, status, minPrice, maxPrice, bedrooms, search } =
-      filters;
+  async findAll(companyId: number, query: FilterPropertyDto) {
+    const { minPrice, maxPrice, ...restQuery } = query;
 
-    const whereCondition = {
-      companies: {
-        some: {
-          companyId: companyId,
-        },
-      },
+    const features = new PrismaApiFeatures(restQuery)
+      .filter(['title', 'description'])
+      .sort()
+      .paginate()
+      .build();
+
+    const whereCondition: any = {
+      ...features.where,
       deletedAt: null,
-      propertyType: propertyType ? propertyType : undefined,
-      status: status ? status : undefined,
-      bedrooms: bedrooms ? Number(bedrooms) : undefined,
-      price: {
-        gte: minPrice ? Number(minPrice) : undefined,
-        lte: maxPrice ? Number(maxPrice) : undefined,
+      companies: {
+        some: { companyId },
       },
-      OR: search
-        ? [
-            { title: { contains: search } },
-            { description: { contains: search } },
-          ]
-        : undefined,
+      ...(minPrice !== undefined || maxPrice !== undefined
+        ? {
+            price: {
+              ...(minPrice !== undefined ? { gte: minPrice } : {}),
+              ...(maxPrice !== undefined ? { lte: maxPrice } : {}),
+            },
+          }
+        : {}),
     };
 
-    const [properties, total] = await this.prisma.$transaction([
+    const [properties, total] = await Promise.all([
       this.prisma.property.findMany({
         where: whereCondition,
+        orderBy: features.orderBy,
+        skip: features.skip,
+        take: features.take,
         include: {
           area: true,
           images: true,
         },
       }),
-      this.prisma.property.count({
-        where: whereCondition,
-      }),
+      this.prisma.property.count({ where: whereCondition }),
     ]);
 
     return {
+      status: 'success',
+      results: properties.length,
       total,
-      properties,
+      page: Number(query.page) || 1,
+      totalPages: Math.ceil(total / features.take),
+      data: properties,
+    };
+  }
+  async findOne(companyId: number, id: number) {
+    const property = await this.prisma.property.findFirst({
+      where: {
+        id,
+        deletedAt: null,
+        companies: { some: { companyId } },
+      },
+      include: {
+        area: true,
+        images: true,
+        creator: { select: { id: true, name: true, email: true } },
+      },
+    });
+
+    if (!property) {
+      throw new AppError(`Property with ID ${id} not found`, 404);
+    }
+
+    return property;
+  }
+
+  async update(companyId: number, id: number, dto: UpdatePropertyDto) {
+    await this.findOne(companyId, id);
+
+    const { images, ...updateData } = dto;
+
+    return this.prisma.property.update({
+      where: { id },
+      data: {
+        ...updateData,
+        ...(updateData.areaId ? { areaId: Number(updateData.areaId) } : {}),
+      },
+      include: {
+        area: true,
+        images: true,
+      },
+    });
+  }
+
+  async remove(companyId: number, id: number) {
+    await this.findOne(companyId, id);
+
+    await this.prisma.property.update({
+      where: { id },
+      data: { deletedAt: new Date() },
+    });
+
+    return {
+      status: 'success',
+      message: 'Property deleted successfully',
     };
   }
 }

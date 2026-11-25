@@ -6,54 +6,56 @@ import {
   Patch,
   Param,
   Delete,
+  Query,
   UseGuards,
-  Req,
 } from '@nestjs/common';
 import { LeadsService } from './leads.service';
 import { CreateLeadDto } from './dto/create-lead.dto';
 import { UpdateLeadDto } from './dto/update-lead.dto';
-// اتأكدي من مسار الـ JwtAuthGuard عندك في المشروع
-// import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { CurrentUser } from '../common/decorators/current-user.decorator';
+import type { ActiveUser } from '../common/decorators/current-user.decorator';
 
+@UseGuards(JwtAuthGuard)
 @Controller('leads')
-// @UseGuards(JwtAuthGuard) // بنفعل الحماية عشان الـ req.user يكون موجود
 export class LeadsController {
   constructor(private readonly leadsService: LeadsService) {}
 
   @Post()
-  create(@Req() req, @Body() createLeadDto: CreateLeadDto) {
-    // مؤقتاً لحد ما نربط الـ Auth Guard، هنحط قيم افتراضية لو الـ req.user مش موجود
-    const companyId = req.user?.companyId || 1;
-    const userId = req.user?.userId || 1;
-
-    return this.leadsService.create(companyId, userId, createLeadDto);
+  create(
+    @CurrentUser() user: ActiveUser,
+    @Body() createLeadDto: CreateLeadDto,
+  ) {
+    return this.leadsService.create(user.companyId, user.userId, createLeadDto);
   }
 
   @Get()
-  findAll(@Req() req) {
-    const companyId = req.user?.companyId || 1;
-    return this.leadsService.findAll(companyId);
+  findAll(
+    @CurrentUser('companyId') companyId: number,
+    @Query() query: Record<string, any>,
+  ) {
+    return this.leadsService.findAll(companyId, query);
   }
 
   @Get(':id')
-  findOne(@Req() req, @Param('id') id: string) {
-    const companyId = req.user?.companyId || 1;
+  findOne(
+    @CurrentUser('companyId') companyId: number,
+    @Param('id') id: string,
+  ) {
     return this.leadsService.findOne(companyId, +id);
   }
 
   @Patch(':id')
   update(
-    @Req() req,
+    @CurrentUser('companyId') companyId: number,
     @Param('id') id: string,
     @Body() updateLeadDto: UpdateLeadDto,
   ) {
-    const companyId = req.user?.companyId || 1;
     return this.leadsService.update(companyId, +id, updateLeadDto);
   }
 
   @Delete(':id')
-  remove(@Req() req, @Param('id') id: string) {
-    const companyId = req.user?.companyId || 1;
+  remove(@CurrentUser('companyId') companyId: number, @Param('id') id: string) {
     return this.leadsService.remove(companyId, +id);
   }
 }

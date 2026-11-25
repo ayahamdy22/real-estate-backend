@@ -6,9 +6,11 @@ import { UsersModule } from './users/users.module';
 import { AuthModule } from './auth/auth.module';
 import { PropertiesModule } from './properties/properties.module';
 import { LeadsModule } from './leads/leads.module';
+import { InteractionsModule } from './interactions/interactions.module';
+import { FollowUpsModule } from './follow-ups/follow-ups.module';
 
 @Module({
-  imports: [PrismaModule, UsersModule, AuthModule, PropertiesModule, LeadsModule],
+  imports: [PrismaModule, UsersModule, AuthModule, PropertiesModule, LeadsModule, InteractionsModule, FollowUpsModule],
   controllers: [AppController],
   providers: [AppService],
 })

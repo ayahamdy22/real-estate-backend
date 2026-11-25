@@ -1,4 +1,11 @@
-import { IsOptional, IsEnum, IsNumber, IsString } from 'class-validator';
+import {
+  IsOptional,
+  IsEnum,
+  IsNumber,
+  IsString,
+  IsInt,
+  Min,
+} from 'class-validator';
 import { PropertyType, PropertyStatus } from '@prisma/client';
 import { Type } from 'class-transformer';
 
@@ -11,17 +18,22 @@ export class FilterPropertyDto {
   @IsOptional()
   status?: PropertyStatus;
 
-  @IsNumber()
+  @IsInt()
   @IsOptional()
   @Type(() => Number)
-  maxPrice: number;
+  areaId?: number;
 
   @IsNumber()
   @IsOptional()
   @Type(() => Number)
-  minPrice: number;
+  minPrice?: number;
 
   @IsNumber()
+  @IsOptional()
+  @Type(() => Number)
+  maxPrice?: number;
+
+  @IsInt()
   @IsOptional()
   @Type(() => Number)
   bedrooms?: number;
@@ -29,4 +41,21 @@ export class FilterPropertyDto {
   @IsString()
   @IsOptional()
   search?: string;
+
+  // Pagination & Sorting
+  @IsInt()
+  @Min(1)
+  @IsOptional()
+  @Type(() => Number)
+  page?: number;
+
+  @IsInt()
+  @Min(1)
+  @IsOptional()
+  @Type(() => Number)
+  limit?: number;
+
+  @IsString()
+  @IsOptional()
+  sort?: string;
 }

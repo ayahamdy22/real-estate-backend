@@ -2,26 +2,31 @@ import {
   Controller,
   Get,
   Post,
+  Patch,
+  Delete,
   Body,
-  UseGuards,
-  Req,
+  Param,
   Query,
+  UseGuards,
   UseInterceptors,
   UploadedFiles,
 } from '@nestjs/common';
 import { PropertiesService } from './properties.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { CurrentUser } from '../common/decorators/current-user.decorator';
+import type { ActiveUser } from '../common/decorators/current-user.decorator';
 import { CreatePropertyDto } from './dto/create-property.dto';
-import type { FilterPropertyDto } from './dto/filter-property.dto';
+import { UpdatePropertyDto } from './dto/update-property.dto';
+import { FilterPropertyDto } from './dto/Filter-property.dto';
 import { FilesInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
 import { extname } from 'path';
 
+@UseGuards(JwtAuthGuard)
 @Controller('properties')
 export class PropertiesController {
   constructor(private readonly propertiesService: PropertiesService) {}
 
-  @UseGuards(JwtAuthGuard)
   @Post()
   @UseInterceptors(
     FilesInterceptor('imagesFiles', 10, {
@@ -36,13 +41,10 @@ export class PropertiesController {
     }),
   )
   async create(
-    @Req() req: any,
+    @CurrentUser() user: ActiveUser,
     @Body() createPropertyDto: CreatePropertyDto,
-    @UploadedFiles() files: Array<Express.Multer.File>,
+    @UploadedFiles() files?: Array<Express.Multer.File>,
   ) {
-    const userId = req.user.userId;
-    const companyId = req.user.companyId;
-
     let imageUrls = createPropertyDto.images || [];
     if (files && files.length > 0) {
       const fileUrls = files.map(
@@ -51,16 +53,39 @@ export class PropertiesController {
       imageUrls = [...imageUrls, ...fileUrls];
     }
 
-    return this.propertiesService.create(companyId, userId, {
+    return this.propertiesService.create(user.companyId, user.userId, {
       ...createPropertyDto,
       images: imageUrls,
     });
   }
 
-  @UseGuards(JwtAuthGuard)
   @Get()
-  findAll(@Req() req: any, @Query() filters: FilterPropertyDto) {
-    const companyId = req.user.companyId;
-    return this.propertiesService.findAllByCompany(companyId, filters);
+  findAll(
+    @CurrentUser('companyId') companyId: number,
+    @Query() query: FilterPropertyDto,
+  ) {
+    return this.propertiesService.findAll(companyId, query);
+  }
+
+  @Get(':id')
+  findOne(
+    @CurrentUser('companyId') companyId: number,
+    @Param('id') id: string,
+  ) {
+    return this.propertiesService.findOne(companyId, +id);
+  }
+
+  @Patch(':id')
+  update(
+    @CurrentUser('companyId') companyId: number,
+    @Param('id') id: string,
+    @Body() updatePropertyDto: UpdatePropertyDto,
+  ) {
+    return this.propertiesService.update(companyId, +id, updatePropertyDto);
+  }
+
+  @Delete(':id')
+  remove(@CurrentUser('companyId') companyId: number, @Param('id') id: string) {
+    return this.propertiesService.remove(companyId, +id);
   }
 }

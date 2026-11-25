@@ -1,122 +1,113 @@
-## Description
+# 🏢 Real Estate SaaS CRM - Backend API
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+An enterprise-grade, multi-tenant Real Estate CRM & Property Management backend built with **NestJS**, **Prisma ORM**, and **MySQL 8**. Designed with strict tenant isolation (`companyId`), Role-Based Access Control (RBAC), and standardized error handling.
 
-## Project setup
+---
 
+## 🛠️ Tech Stack
+
+- **Framework:** NestJS (TypeScript)
+- **Database:** MySQL 8 (Local)
+- **ORM:** Prisma ORM
+- **Authentication:** Passport-JWT (`JwtAuthGuard` + `@CurrentUser()` decorator)
+- **Validation:** `class-validator` & `class-transformer`
+- **Architecture:** Modular Monolith with Shared Database / `companyId` isolation
+
+---
+
+## 🚀 Project Setup & Installation
+
+### 1. Install Dependencies
 ```bash
-$ npm install
+npm install
 ```
 
-## Compile and run the project
+### 2. Environment Variables
+Create a `.env` file in the root directory and configure the following variables:
+```env
+DATABASE_URL="mysql://root:@localhost:3306/real_estate_db"
+JWT_SECRET="your_super_secret_jwt_key"
+PORT=3000
 
-```bash
-# development
-$ cd
-
-# watch mode
-$ npm run start:dev
-
-# production mode
-$ npm run start:prod
 ```
 
-## Run tests
-
+### 3. Database Migration & Prisma Client
 ```bash
-# unit tests
-$ npm run test
-
-# e2e tests
-$ npm run test:e2e
-
-# test coverage
-$ npm run test:cov
+npx prisma generate
+npx prisma migrate dev
 ```
-# to create  folder
-$ npx nest g resource leads
 
-## API Endpoints
+### 4. Run the Application
+```bash
+# Development (watch mode)
+npm run start:dev
 
-🔐 Auth Module (/auth)
+# Production mode
+npm run start:prod
 
-### Register Company & Admin User
+# Open Prisma Studio (Database GUI)
+npx prisma studio
+```
 
-URL: /auth/register
+---
 
-Method: POST
+## 📡 Implemented API Endpoints
 
-Request Body:
+### 🔐 Auth Module (`/auth`)
 
-JSON
+#### Register Company & Owner/Admin
+- **Endpoint:** `POST /auth/register`
+- **Body:**
+```json
 {
-"companyName": "String (Required)",
-"companyEmail": "String (Optional, Email)",
-"userName": "String (Required)",
-"userEmail": "String (Required, Email)",
-"password": "String (Required, Min 6 chars)"
+  "companyName": "Skyline Real Estate",
+  "companyEmail": "info@skyline.com",
+  "userName": "Aya Bandary",
+  "userEmail": "aya@skyline.com",
+  "password": "Password123!"
 }
-Success Response (201 Created):
+```
 
-JSON
+#### User Login
+- **Endpoint:** `POST /auth/login`
+- **Body:**
+```json
 {
-"message": "Registration successful",
-"user": {
-"id": "String",
-"name": "String",
-"email": "String",
-"role": "ADMIN",
-"companyId": "String"
+  "email": "aya@skyline.com",
+  "password": "Password123!"
 }
-}
+```
+- **Response (`200 OK`):** Returns `access_token` (use as `Bearer <token>` in `Authorization` header).
 
-### User Login
+---
 
-URL: /auth/login
+### 🎯 Leads Module (`/leads`) — *Protected (`Bearer Token`)*
 
-Method: POST
+- `POST /leads` — Create a new lead (prevents duplicate phone/email within the same company -> `409 Conflict`).
+- `GET /leads` — Get paginated, filtered, and sorted leads (`?search=Mido&status=INQUIRY&page=1&limit=10&sort=-createdAt`).
+- `GET /leads/:id` — Get single lead details with owner, source, interactions, and follow-ups.
+- `PATCH /leads/:id` — Update lead details.
+- `DELETE /leads/:id` — Soft delete a lead (`deletedAt`).
 
-Request Body:
+---
 
-## `
+### 📞 Interactions & Follow-ups (`/interactions` & `/follow-ups`) — *Protected*
 
-JSON
-{
-"email": "String (Required, Email)",
-"password": "String (Required)"
-}
+- `POST /interactions` — Log a call, WhatsApp, email, or meeting (automatically updates `lastContactAt` & optionally schedules a `FollowUp` inside a Prisma transaction).
+- `GET /interactions/lead/:leadId` — Get full communication timeline for a specific lead.
+- `POST /follow-ups` — Schedule a future follow-up task.
+- `GET /follow-ups` — List follow-ups with filtering (`?status=PENDING`).
+- `PATCH /follow-ups/:id/status` — Mark follow-up as `COMPLETED` or `CANCELLED` and sync `nextFollowUpAt` on the lead.
 
-## `
+---
 
-Success Response (200 OK):
+## 📚 Project Documentation
 
-JSON
-{
-"message": "Login successful",
-"token": "eyJhbGciOiJIUzI1Ni...",
-"user": {
-"id": "String",
-"name": "String",
-"email": "String",
-"role": "ADMIN",
-"companyId": "String"
-}
-}
+- [System Architecture & Specs](./docs/ARCHITECTURE.md)
+- [Software Requirements Specification (SRS)](./docs/SRS.md)
 
-######
+---
 
-###### database cloud Aiven
+## 👩‍💻 Author
 
-Service URI: mysql://avnadmin:AVNS_a5NCOESxgERdURHH3-C@mysql-2cb71d59-real-estate.g.aivencloud.com:12724/defaultdb?ssl-mode=REQUIRED
-Database name: defaultdb
-Host: Host
-Port: 12724
-User: avnadmin
-Password: AVNS_a5NCOESxgERdURHH3-C
-SSL mode: REQUIRED
-
-## Stay in touch
-
-- Author - [Aya Bandary](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
+- **Aya Bandary**
