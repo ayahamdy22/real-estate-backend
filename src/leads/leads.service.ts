@@ -4,20 +4,20 @@ import { CreateLeadDto } from './dto/create-lead.dto';
 import { UpdateLeadDto } from './dto/update-lead.dto';
 import { AppError } from '../common/errors/app.error';
 import { PrismaApiFeatures } from '../common/utils/prisma-api-features';
+import { UserRole } from '@prisma/client';
+import type { ActiveUser } from '../common/decorators/current-user.decorator';
 
 @Injectable()
 export class LeadsService {
   constructor(private prisma: PrismaService) {}
 
   // create new lead
-  async create(
-    companyId: number,
-    userId: number,
-    createLeadDto: CreateLeadDto,
-  ) {
+  async create(user: ActiveUser, createLeadDto: CreateLeadDto) {
+    const { preferredAreaIds, ...leadData } = createLeadDto;
+
     const existingLead = await this.prisma.lead.findFirst({
       where: {
-        companyId,
+        companyId: user.companyId,
         deletedAt: null,
         OR: [
           { phone: createLeadDto.phone },
@@ -36,28 +36,62 @@ export class LeadsService {
         409,
       );
     }
+    if (preferredAreaIds?.length) {
+      const validAreasCount = await this.prisma.area.count({
+        where: {
+          id: { in: preferredAreaIds },
+          companyId: user.companyId,
+          isActive: true,
+        },
+      });
 
-    // create if not exist
+      if (validAreasCount !== preferredAreaIds.length) {
+        throw new AppError(
+          'One or more preferred areas are invalid or inactive',
+          400,
+        );
+      }
+    }
+
     return this.prisma.lead.create({
       data: {
-        ...createLeadDto,
-        companyId,
-        createdBy: userId,
-        ownerId: createLeadDto.ownerId || userId,
+        ...leadData,
+        companyId: user.companyId,
+        createdBy: user.userId,
+        ownerId:
+          user.role === UserRole.SALES_AGENT
+            ? user.userId
+            : leadData.ownerId || user.userId,
+        ...(preferredAreaIds?.length
+          ? {
+              preferredAreas: {
+                create: preferredAreaIds.map((areaId) => ({ areaId })),
+              },
+            }
+          : {}),
+      },
+      include: {
+        preferredAreas: {
+          include: { area: { select: { id: true, name: true, city: true } } },
+        },
       },
     });
   }
 
-  async findAll(companyId: number, query: Record<string, any>) {
+  async findAll(user: ActiveUser, query: Record<string, any>) {
     const features = new PrismaApiFeatures(query)
-      .filter(['name', 'phone', 'email']) // الحقول المسموح فيها بالبحث النصي (?search=...)
+      .filter(['name', 'phone', 'email'])
       .sort()
       .paginate()
       .build();
 
+    const roleScope =
+      user.role === UserRole.SALES_AGENT ? { ownerId: user.userId } : {};
+
     const whereCondition = {
       ...features.where,
-      companyId,
+      ...roleScope,
+      companyId: user.companyId,
       deletedAt: null,
     };
 
@@ -85,39 +119,149 @@ export class LeadsService {
     };
   }
 
-  async findOne(companyId: number, id: number) {
+  async findOne(user: ActiveUser, id: number) {
+    const roleScope =
+      user.role === UserRole.SALES_AGENT ? { ownerId: user.userId } : {};
+
     const lead = await this.prisma.lead.findFirst({
-      where: { id, companyId, deletedAt: null },
+      where: {
+        id,
+        companyId: user.companyId,
+        deletedAt: null,
+        ...roleScope,
+      },
       include: {
-        owner: { select: { id: true, name: true, email: true } },
+        owner: { select: { id: true, name: true, email: true, phone: true } },
         source: { select: { id: true, name: true } },
-        interactions: true,
-        followUps: true,
+        interactions: { orderBy: { createdAt: 'desc' } },
+        followUps: { orderBy: { dueAt: 'asc' } },
+        preferredAreas: {
+          include: { area: { select: { id: true, name: true, city: true } } },
+        },
       },
     });
 
     if (!lead) {
-      throw new AppError(`Lead with ID ${id} not found`, 404);
+      throw new AppError(`Lead with ID ${id} not found or access denied`, 404);
     }
 
     return lead;
   }
 
-  async update(companyId: number, id: number, updateLeadDto: UpdateLeadDto) {
-    await this.findOne(companyId, id);
+  async update(user: ActiveUser, id: number, updateLeadDto: UpdateLeadDto) {
+    await this.findOne(user, id);
+
+    const { preferredAreaIds, ...leadData } = updateLeadDto;
+
+    if (user.role === UserRole.SALES_AGENT && leadData.ownerId) {
+      delete leadData.ownerId;
+    }
+
+    if (preferredAreaIds !== undefined) {
+      if (preferredAreaIds.length > 0) {
+        const validAreasCount = await this.prisma.area.count({
+          where: {
+            id: { in: preferredAreaIds },
+            companyId: user.companyId,
+            isActive: true,
+          },
+        });
+
+        if (validAreasCount !== preferredAreaIds.length) {
+          throw new AppError(
+            'One or more preferred areas are invalid or inactive',
+            400,
+          );
+        }
+      }
+
+      return this.prisma.$transaction(async (tx) => {
+        await tx.leadPreferredArea.deleteMany({ where: { leadId: id } });
+
+        return tx.lead.update({
+          where: { id },
+          data: {
+            ...leadData,
+            preferredAreas: {
+              create: preferredAreaIds.map((areaId) => ({ areaId })),
+            },
+          },
+          include: {
+            preferredAreas: {
+              include: {
+                area: { select: { id: true, name: true, city: true } },
+              },
+            },
+          },
+        });
+      });
+    }
 
     return this.prisma.lead.update({
       where: { id },
-      data: updateLeadDto,
+      data: leadData,
     });
   }
 
-  async remove(companyId: number, id: number) {
-    await this.findOne(companyId, id);
+  async remove(user: ActiveUser, id: number) {
+    await this.findOne(user, id);
 
     return this.prisma.lead.update({
       where: { id },
       data: { deletedAt: new Date() },
+    });
+  }
+
+  async assignLead(
+    companyId: number,
+    currentUserId: number,
+    leadId: number,
+    ownerId: number,
+  ) {
+    const lead = await this.prisma.lead.findFirst({
+      where: { id: leadId, companyId, deletedAt: null },
+    });
+
+    if (!lead) {
+      throw new AppError(`Lead with ID ${leadId} not found`, 404);
+    }
+
+    const assignee = await this.prisma.user.findFirst({
+      where: {
+        id: ownerId,
+        companyId,
+        deletedAt: null,
+        status: 'ACTIVE',
+      },
+    });
+
+    if (!assignee) {
+      throw new AppError(
+        `Active user with ID ${ownerId} not found in your company`,
+        404,
+      );
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const updatedLead = await tx.lead.update({
+        where: { id: leadId },
+        data: { ownerId },
+        include: {
+          owner: { select: { id: true, name: true, email: true, role: true } },
+        },
+      });
+
+      await tx.interaction.create({
+        data: {
+          companyId,
+          leadId,
+          userId: currentUserId,
+          type: 'NOTE',
+          content: `Lead assigned to ${assignee.name}`,
+        },
+      });
+
+      return updatedLead;
     });
   }
 }

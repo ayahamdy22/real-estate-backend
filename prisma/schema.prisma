@@ -148,6 +148,7 @@ model User {
   name     String @unique
   email    String
   password String
+  phone     String?
 
   role   UserRole   @default(SALES_AGENT)
   status UserStatus @default(ACTIVE)

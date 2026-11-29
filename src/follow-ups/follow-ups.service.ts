@@ -1,14 +1,17 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateFollowUpDto } from './dto/create-follow-up.dto';
 import { UpdateFollowUpStatusDto } from './dto/update-follow-up-status.dto';
 import { AppError } from '../common/errors/app.error';
 import { PrismaApiFeatures } from '../common/utils/prisma-api-features';
-import { FollowUpStatus } from '@prisma/client';
+import { FollowUpStatus, UserRole } from '@prisma/client';
+import type { ActiveUser } from '../common/decorators/current-user.decorator';
+import { Cron, CronExpression } from '@nestjs/schedule';
 
 @Injectable()
 export class FollowUpsService {
   constructor(private prisma: PrismaService) {}
+  private readonly logger = new Logger(FollowUpsService.name);
 
   private async syncLeadNextFollowUp(
     tx: any,
@@ -19,7 +22,7 @@ export class FollowUpsService {
       where: {
         companyId,
         leadId,
-        status: FollowUpStatus.PENDING,
+        status: { in: [FollowUpStatus.PENDING, FollowUpStatus.OVERDUE] },
       },
       orderBy: { dueAt: 'asc' },
     });
@@ -32,21 +35,32 @@ export class FollowUpsService {
     });
   }
 
-  async create(companyId: number, userId: number, dto: CreateFollowUpDto) {
+  async create(user: ActiveUser, dto: CreateFollowUpDto) {
+    const roleScope =
+      user.role === UserRole.SALES_AGENT ? { ownerId: user.userId } : {};
+
     const lead = await this.prisma.lead.findFirst({
-      where: { id: dto.leadId, companyId, deletedAt: null },
+      where: {
+        id: dto.leadId,
+        companyId: user.companyId,
+        deletedAt: null,
+        ...roleScope,
+      },
     });
 
     if (!lead) {
-      throw new AppError(`Lead with ID ${dto.leadId} not found`, 404);
+      throw new AppError(
+        `Lead with ID ${dto.leadId} not found or access denied`,
+        404,
+      );
     }
 
     return this.prisma.$transaction(async (tx) => {
       const followUp = await tx.followUp.create({
         data: {
-          companyId,
+          companyId: user.companyId,
           leadId: dto.leadId,
-          userId,
+          userId: user.userId,
           dueAt: new Date(dto.dueAt),
           notes: dto.notes,
         },
@@ -55,21 +69,27 @@ export class FollowUpsService {
         },
       });
 
-      await this.syncLeadNextFollowUp(tx, companyId, dto.leadId);
+      await this.syncLeadNextFollowUp(tx, user.companyId, dto.leadId);
       return followUp;
     });
   }
 
-  async findAll(companyId: number, query: Record<string, any>) {
+  async findAll(user: ActiveUser, query: Record<string, any>) {
     const features = new PrismaApiFeatures(query)
       .filter(['notes'])
       .sort()
       .paginate()
       .build();
 
+    const roleScope =
+      user.role === UserRole.SALES_AGENT
+        ? { lead: { ownerId: user.userId, deletedAt: null } }
+        : { lead: { deletedAt: null } };
+
     const whereCondition = {
       ...features.where,
-      companyId,
+      ...roleScope,
+      companyId: user.companyId,
     };
 
     const [followUps, total] = await Promise.all([
@@ -97,16 +117,28 @@ export class FollowUpsService {
   }
 
   async updateStatus(
-    companyId: number,
+    user: ActiveUser,
     id: number,
     dto: UpdateFollowUpStatusDto,
   ) {
+    const roleScope =
+      user.role === UserRole.SALES_AGENT
+        ? { lead: { ownerId: user.userId } }
+        : {};
+
     const existing = await this.prisma.followUp.findFirst({
-      where: { id, companyId },
+      where: {
+        id,
+        companyId: user.companyId,
+        ...roleScope,
+      },
     });
 
     if (!existing) {
-      throw new AppError(`Follow-up with ID ${id} not found`, 404);
+      throw new AppError(
+        `Follow-up with ID ${id} not found or access denied`,
+        404,
+      );
     }
 
     return this.prisma.$transaction(async (tx) => {
@@ -120,8 +152,25 @@ export class FollowUpsService {
         },
       });
 
-      await this.syncLeadNextFollowUp(tx, companyId, existing.leadId);
+      await this.syncLeadNextFollowUp(tx, user.companyId, existing.leadId);
       return updated;
     });
+  }
+
+  @Cron(CronExpression.EVERY_5_MINUTES)
+  async markOverdueFollowUps() {
+    const result = await this.prisma.followUp.updateMany({
+      where: {
+        status: FollowUpStatus.PENDING,
+        dueAt: { lt: new Date() },
+      },
+      data: {
+        status: FollowUpStatus.OVERDUE,
+      },
+    });
+
+    if (result.count > 0) {
+      this.logger.log(`Marked ${result.count} follow-up(s) as OVERDUE.`);
+    }
   }
 }

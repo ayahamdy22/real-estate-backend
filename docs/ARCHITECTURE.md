@@ -1,93 +1,72 @@
-# 🏗️ Real Estate SaaS - System Architecture & Engineering Specs
+# System Architecture — Multi-Tenant Real Estate CRM SaaS
 
-## 1. System Overview & Vision
-This project is an enterprise-grade Multi-Tenant Real Estate CRM and Management SaaS system built with **NestJS**, **Prisma ORM**, and **MySQL 8**.
+## 1. Architectural Pattern: Modular Monolith
+The backend is built using **NestJS** following a **Modular Monolith** architecture. Each business domain is encapsulated in its own module with strict boundaries, clear DTO validation contracts, and dependency injection, allowing seamless extraction into microservices if future scaling demands it.
 
-The architecture is designed as a **Modular Monolith** (`/src/auth`, `/src/leads`, `/src/interactions`, `/src/follow-ups`, `/src/properties`, `/src/prisma`, `/src/common`) to ensure domain isolation, high maintainability, and seamless future extraction into microservices if scale demands it.
+```text
+src/
+├── auth/                # JWT authentication, registration (tenant onboarding), login
+├── company/             # Tenant profile management (OWNER / ADMIN)
+├── users/               # Staff management, role assignment, account suspension
+├── leads/               # Lead lifecycle, preferred areas, assignment & pipeline
+├── properties/          # Property inventory, multi-company listing, image uploads
+├── areas/               # Geographic areas scoped per tenant
+├── lead-sources/        # Acquisition channels scoped per tenant
+├── interactions/        # Communication logs (Call, WhatsApp, Email, Meeting)
+├── follow-ups/          # Scheduled tasks + automated CRON overdue detection
+├── property-matching/   # Weighted scoring engine & property-lead interactions
+├── analytics/           # Role-scoped KPIs, pipeline breakdown & agent leaderboard
+├── health/              # Liveness & database connectivity probe (/health)
+├── prisma/              # Global PrismaService & database lifecycle management
+└── common/              # Guards (RolesGuard), Decorators, Filters, API Features
+2. Multi-Tenancy & Data Isolation Strategy
+The system uses a Shared Database, Shared Schema multi-tenant model with Row-Level Tenant Isolation:
 
----
+Every tenant-owned entity (User, Lead, Area, LeadSource, FollowUp, Interaction) carries a mandatory companyId foreign key.
 
-## 2. Tech Stack & Key Libraries
-- **Framework:** NestJS (Node.js) with TypeScript.
-- **Database:** MySQL 8 (Cloud-hosted on Aiven).
-- **ORM:** Prisma ORM.
-- **Authentication:** JWT (JSON Web Tokens) with Passport-JWT strategies.
-- **Validation:** `class-validator` & `class-transformer` for strict DTO payload inspection.
-- **API Documentation:** OpenAPI / Swagger UI.
+Upon authentication, the JwtStrategy injects { userId, companyId, role } into request.user via the @CurrentUser() decorator.
 
----
+Every database query explicitly filters by user.companyId, preventing cross-tenant data leakage (IDOR protection).
 
-## 3. Multi-Tenancy & Data Isolation Strategy
-To operate as a B2B SaaS platform, the backend enforces strict Multi-Tenancy at the database and service layers:
-- **Model:** Shared Database, Shared Schema with row-level isolation via `companyId`.
-- **Token-Based Context:** `companyId` is never trusted from client request bodies. `JwtStrategy` extracts `userId`, `companyId`, and `role` from the verified JWT token and injects them via `@CurrentUser()`.
-- **Query Enforcement:** Every database query includes `where: { companyId, deletedAt: null }` to prevent cross-tenant data leaks.
-- **Tenant-Scoped Uniqueness:** Duplicate checks (e.g., Lead phone/email) are scoped per `companyId`, allowing different real estate agencies on the platform to manage the same prospect independently.
+Shared Inventory Model (PropertyCompany): Properties are decoupled from a single tenant via a many-to-many join table (PropertyCompany), enabling co-brokerage, partner agencies, and commission tracking (PERCENTAGE or FIXED) per company.
 
----
+3. Authentication & Authorization (RBAC + Data Scoping)
+Security operates on two layers:
 
-## 4. Request Lifecycle & Infrastructure Pipeline
-Every HTTP request passes through a standardized NestJS execution pipeline:
-1. **`JwtAuthGuard`:** Validates the `Bearer` token and attaches the active user payload to the request.
-2. **`RolesGuard` (RBAC):** Verifies the user's `UserRole` against endpoint permissions.
-3. **`ValidationPipe`:** Strips non-whitelisted properties (`whitelist: true`), transforms types (`transform: true`), and validates DTO constraints.
-4. **Service Layer & `PrismaApiFeatures`:** Constructs dynamic, SQL-injection-safe Prisma queries (`search`, `filter`, `sort`, `paginate`) and wraps multi-table operations in `prisma.$transaction()` for atomicity.
-5. **`AllExceptionsFilter`:** Global exception handler converting `AppError`, `HttpException`, and Prisma errors (`P2002`, `P2003`, `P2025`) into unified JSON error responses.
+Role-Based Access Control (RolesGuard + @Roles()):
 
----
+OWNER: Full tenant control, billing/profile updates, managing ADMIN and OWNER accounts.
 
-## 5. System Modules Breakdown
+ADMIN: Managing users, properties, leads, and company settings.
 
-1. **Auth & Identity Module (`/src/auth`):** Company onboarding (`register`), `login`, JWT issuance, and staff invitations.
-2. **Company & Subscriptions Module (`/src/company`):** Tenant profile settings and SaaS plan limits (max users, max leads).
-3. **Users Module (`/src/users`):** Team management, role assignment, and account statuses (`ACTIVE`, `INVITED`, `SUSPENDED`).
-4. **Leads Module (`/src/leads`):** Full CRM pipeline (`INQUIRY` ➡️ `QUALIFIED` ➡️ `SERIOUS` ➡️ `VIEWING` ➡️ `NEGOTIATION` ➡️ `WON` / `LOST` / `ARCHIVED`), budget/bedroom preferences, preferred areas, and soft deletion.
-5. **Properties Module (`/src/properties`):** Real estate inventory (`APARTMENT`, `VILLA`, `TOWNHOUSE`, etc.), pricing, areas, images, partner commissions (`PropertyCompany`), and lead-property matching (`LeadPropertyMatch`).
-6. **Interactions & Follow-ups Module (`/src/interactions`, `/src/follow-ups`):** Communication logs (`CALL`, `WHATSAPP`, `EMAIL`, `MEETING`, `NOTE`) and scheduled tasks (`PENDING`, `COMPLETED`, `CANCELLED`, `OVERDUE`) synchronized automatically with `lastContactAt` and `nextFollowUpAt`.
+SALES_MANAGER: Viewing all company leads, reassigning leads, monitoring team analytics.
 
----
+SALES_AGENT: Restricted operational access.
 
-## 6. RBAC (Role-Based Access Control) Matrix
+Row-Level Data Scoping:
 
-| Feature / Domain Module | `OWNER` | `ADMIN` | `SALES_MANAGER` | `SALES_AGENT` |
-| :--- | :---: | :---: | :---: | :---: |
-| **Company Settings & Billing** | ✅ Full | ❌ Read Only | ❌ | ❌ |
-| **User & Staff Management** | ✅ Full | ✅ Full | ❌ Read Only | ❌ |
-| **Leads (All Company Leads)** | ✅ Full | ✅ Full | ✅ Full | ❌ Assigned Only |
-| **Lead Assignment** | ✅ Full | ✅ Full | ✅ Full | ❌ |
-| **Properties Inventory** | ✅ Full | ✅ Full | ✅ Full | 👁️ Read Only |
-| **Interactions & Follow-ups** | ✅ Full | ✅ Full | ✅ Full | ✅ Own Leads |
+When user.role === 'SALES_AGENT', service queries automatically append ownerId: user.userId (for Leads) and userId: user.userId (for Follow-ups/Interactions), isolating each agent's pipeline.
 
----
+4. Core Business Engines
+Smart Property Matching (PropertyMatchingService): Evaluates AVAILABLE company properties against a lead's criteria using a 100-point weighted scoring algorithm:
 
-## 7. Standardized API Response Formats
+Property Type match: 35 pts
 
-### Single Resource Response (`200` / `201`)
-```json
-{
-  "id": 1,
-  "companyId": 4,
-  "name": "Mido",
-  "status": "INQUIRY"
-}
-```
+Budget match (exact range = 35 pts, ±15% tolerance = 20 pts)
 
-### Paginated Collection Response (`200 OK`)
-```json
-{
-  "status": "success",
-  "results": 1,
-  "total": 1,
-  "page": 1,
-  "totalPages": 1,
-  "data": []
-}
-```
+Preferred Areas match (LeadPreferredArea): 20 pts
 
-### Error Response (`400`, `401`, `403`, `404`, `409`)
-```json
-{
-  "status": "fail",
-  "message": "Descriptive error message"
-}
-```
+Bedrooms range match: 10 pts
+
+Properties scoring >= 40 are persisted in LeadPropertyMatch with human-readable match reasons.
+
+Automated Follow-Up State Machine: A background CRON job (@nestjs/schedule) runs every 5 minutes to transition PENDING follow-ups past dueAt into OVERDUE status and syncs Lead.nextFollowUpAt.
+
+Parallelized Analytics (AnalyticsService): Uses Promise.all with Prisma groupBy aggregations to compute conversion rates, pipeline distribution, and sales leaderboards in a single round-trip.
+
+5. Production Hardening & Infrastructure
+HTTP Security: helmet security headers and strict CORS origin allowlisting.
+
+Rate Limiting: Global @nestjs/throttler (100 req/min) with stricter brute-force protection (5 req/min) on /auth/login and /auth/register.
+
+Containerization: Multi-stage Dockerfile (node:20-alpine) paired with docker-compose.yml orchestrating the NestJS API and MySQL 8.0 over an isolated bridge network with healthcheck-gated startup.

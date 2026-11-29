@@ -2,90 +2,100 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateInteractionDto } from './dto/create-interaction.dto';
 import { AppError } from '../common/errors/app.error';
+import { UserRole } from '@prisma/client';
+import type { ActiveUser } from '../common/decorators/current-user.decorator';
 
 @Injectable()
 export class InteractionsService {
   constructor(private prisma: PrismaService) {}
 
-  async create(companyId: number, userId: number, dto: CreateInteractionDto) {
-    // 1. التأكد إن العميل موجود وتابع لنفس الشركة
+  async create(user: ActiveUser, dto: CreateInteractionDto) {
+    const roleScope =
+      user.role === UserRole.SALES_AGENT ? { ownerId: user.userId } : {};
+
+    // 1. التأكد إن العميل موجود في نفس الشركة ومعين للسيلز لو دوره SALES_AGENT
     const lead = await this.prisma.lead.findFirst({
-      where: { id: dto.leadId, companyId, deletedAt: null },
+      where: {
+        id: dto.leadId,
+        companyId: user.companyId,
+        deletedAt: null,
+        ...roleScope,
+      },
     });
 
     if (!lead) {
-      throw new AppError(`Lead with ID ${dto.leadId} not found`, 404);
+      throw new AppError(
+        `Lead with ID ${dto.leadId} not found or access denied`,
+        404,
+      );
     }
 
-    const now = new Date();
-    const followUpDate = dto.nextFollowUpAt
-      ? new Date(dto.nextFollowUpAt)
-      : undefined;
-
-    // 2. تنفيذ العمليات في Transaction واحدة لضمان تناسق البيانات
     return this.prisma.$transaction(async (tx) => {
-      // أ) إنشاء سجل التفاعل
       const interaction = await tx.interaction.create({
         data: {
-          companyId,
+          companyId: user.companyId,
           leadId: dto.leadId,
-          userId,
+          userId: user.userId,
           type: dto.type,
           content: dto.content,
         },
         include: {
-          user: { select: { id: true, name: true, email: true } },
+          user: { select: { id: true, name: true } },
         },
       });
 
-      // ب) لو السيلز حدد متابعة جاية، نكريتها في جدول FollowUp
-      if (followUpDate) {
+      // تحديث وقت آخر تواصل، وجدولة متابعة لو مبعوتة
+      const leadUpdateData: any = { lastContactAt: new Date() };
+
+      if (dto.nextFollowUpAt) {
+        const dueDate = new Date(dto.nextFollowUpAt);
         await tx.followUp.create({
           data: {
-            companyId,
+            companyId: user.companyId,
             leadId: dto.leadId,
-            userId,
-            dueAt: followUpDate,
-            notes: `Follow-up scheduled after ${dto.type}: ${dto.content.slice(0, 100)}`,
+            userId: user.userId,
+            dueAt: dueDate,
+            notes: dto.content || `Follow-up after ${dto.type}`,
           },
         });
+        leadUpdateData.nextFollowUpAt = dueDate;
       }
 
-      // ج) تحديث آخر تواصل (وأقرب متابعة لو اتحددت) في جدول Lead
       await tx.lead.update({
         where: { id: dto.leadId },
-        data: {
-          lastContactAt: now,
-          ...(followUpDate ? { nextFollowUpAt: followUpDate } : {}),
-        },
+        data: leadUpdateData,
       });
 
       return interaction;
     });
   }
 
-  // جلب كل التفاعلات الخاصة بعميل معين (Timeline)
-  async findByLead(companyId: number, leadId: number) {
+  async findByLead(user: ActiveUser, leadId: number) {
+    const roleScope =
+      user.role === UserRole.SALES_AGENT ? { ownerId: user.userId } : {};
+
     const lead = await this.prisma.lead.findFirst({
-      where: { id: leadId, companyId, deletedAt: null },
+      where: {
+        id: leadId,
+        companyId: user.companyId,
+        deletedAt: null,
+        ...roleScope,
+      },
     });
 
     if (!lead) {
-      throw new AppError(`Lead with ID ${leadId} not found`, 404);
+      throw new AppError(
+        `Lead with ID ${leadId} not found or access denied`,
+        404,
+      );
     }
 
-    const interactions = await this.prisma.interaction.findMany({
-      where: { companyId, leadId },
+    return this.prisma.interaction.findMany({
+      where: { companyId: user.companyId, leadId },
       orderBy: { createdAt: 'desc' },
       include: {
         user: { select: { id: true, name: true, role: true } },
       },
     });
-
-    return {
-      status: 'success',
-      results: interactions.length,
-      data: interactions,
-    };
   }
 }

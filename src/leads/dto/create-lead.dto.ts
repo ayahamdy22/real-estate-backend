@@ -5,8 +5,10 @@ import {
   IsEmail,
   IsEnum,
   IsNumber,
+  IsArray,
+  IsInt,
 } from 'class-validator';
-import { Transform } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import { LeadStatus, PropertyType } from '@prisma/client';
 
 export class CreateLeadDto {
@@ -58,4 +60,10 @@ export class CreateLeadDto {
   @IsString()
   @IsOptional()
   notes?: string;
+
+  @IsOptional()
+  @IsArray()
+  @Type(() => Number)
+  @IsInt({ each: true })
+  preferredAreaIds?: number[];
 }

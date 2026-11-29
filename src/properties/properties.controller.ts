@@ -21,12 +21,19 @@ import { FilterPropertyDto } from './dto/Filter-property.dto';
 import { FilesInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
 import { extname } from 'path';
+import { RolesGuard } from 'src/common/guards/roles.guard';
+import { Roles } from '../common/decorators/roles.decorator';
+import { UserRole } from '@prisma/client';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 
-@UseGuards(JwtAuthGuard)
+@ApiTags('Leads')
+@ApiBearerAuth('JWT-auth')
+@UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('properties')
 export class PropertiesController {
   constructor(private readonly propertiesService: PropertiesService) {}
 
+  @Roles(UserRole.OWNER, UserRole.ADMIN, UserRole.SALES_MANAGER)
   @Post()
   @UseInterceptors(
     FilesInterceptor('imagesFiles', 10, {
@@ -75,6 +82,7 @@ export class PropertiesController {
     return this.propertiesService.findOne(companyId, +id);
   }
 
+  @Roles(UserRole.OWNER, UserRole.ADMIN, UserRole.SALES_MANAGER)
   @Patch(':id')
   update(
     @CurrentUser('companyId') companyId: number,
@@ -84,6 +92,7 @@ export class PropertiesController {
     return this.propertiesService.update(companyId, +id, updatePropertyDto);
   }
 
+  @Roles(UserRole.OWNER, UserRole.ADMIN, UserRole.SALES_MANAGER)
   @Delete(':id')
   remove(@CurrentUser('companyId') companyId: number, @Param('id') id: string) {
     return this.propertiesService.remove(companyId, +id);
