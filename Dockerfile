@@ -37,4 +37,4 @@ RUN mkdir -p uploads
 EXPOSE 3000
 
 # تشغيل المايجريشن تلقائياً ثم تشغيل السيرفر
-CMD ["sh", "-c", "npx prisma migrate deploy && node dist/main"]
+CMD ["sh", "-c", "npx prisma migrate deploy && node dist/src/main.js"]
