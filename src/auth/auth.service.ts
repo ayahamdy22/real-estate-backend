@@ -17,7 +17,6 @@ export class AuthService {
   async register(dto: RegisterDto) {
     const email = dto.userEmail.toLowerCase().trim();
 
-    // التأكد إن الإيميل مش مستخدم قبل كده عشان نرجع رسالة واضحة 409
     const existingUser = await this.prisma.user.findFirst({
       where: { email, deletedAt: null },
     });
@@ -57,6 +56,7 @@ export class AuthService {
           name: user.name,
           email: user.email,
           role: user.role,
+          companyId: user.companyId,
         },
         company: { id: company.id, name: company.name },
       };
@@ -77,7 +77,6 @@ export class AuthService {
       throw new UnauthorizedException('Invalid credentials');
     }
 
-    // منع الحسابات الموقوفة من الدخول
     if (user.status !== UserStatus.ACTIVE) {
       throw new AppError(
         'Your account is suspended. Please contact your admin.',
@@ -90,7 +89,6 @@ export class AuthService {
       throw new UnauthorizedException('Invalid credentials');
     }
 
-    // تحديث وقت آخر تسجيل دخول
     await this.prisma.user.update({
       where: { id: user.id },
       data: { lastLoginAt: new Date() },
