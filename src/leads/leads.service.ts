@@ -104,6 +104,9 @@ export class LeadsService {
         include: {
           owner: { select: { id: true, name: true, email: true } },
           source: { select: { id: true, name: true } },
+          preferredAreas: {
+            include: { area: { select: { id: true, name: true } } },
+          },
         },
       }),
       this.prisma.lead.count({ where: whereCondition }),
