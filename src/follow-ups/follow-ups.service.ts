@@ -159,18 +159,57 @@ export class FollowUpsService {
 
   @Cron(CronExpression.EVERY_5_MINUTES)
   async markOverdueFollowUps() {
-    const result = await this.prisma.followUp.updateMany({
+    const now = new Date();
+
+    const overdueTargets = await this.prisma.followUp.findMany({
       where: {
         status: FollowUpStatus.PENDING,
-        dueAt: { lt: new Date() },
+        dueAt: { lt: now },
+      },
+      select: {
+        id: true,
+        companyId: true,
+        leadId: true,
+      },
+    });
+
+    if (overdueTargets.length === 0) return;
+
+    const ids = overdueTargets.map((item) => item.id);
+
+    const result = await this.prisma.followUp.updateMany({
+      where: {
+        id: { in: ids },
+        status: FollowUpStatus.PENDING,
       },
       data: {
         status: FollowUpStatus.OVERDUE,
       },
     });
 
+    const uniquePairsMap = new Map<
+      string,
+      { companyId: number; leadId: number }
+    >();
+
+    for (const item of overdueTargets) {
+      const key = `${item.companyId}:${item.leadId}`;
+      if (!uniquePairsMap.has(key)) {
+        uniquePairsMap.set(key, {
+          companyId: item.companyId,
+          leadId: item.leadId,
+        });
+      }
+    }
+
+    for (const { companyId, leadId } of uniquePairsMap.values()) {
+      await this.syncLeadNextFollowUp(this.prisma, companyId, leadId);
+    }
+
     if (result.count > 0) {
-      this.logger.log(`Marked ${result.count} follow-up(s) as OVERDUE.`);
+      this.logger.log(
+        `Marked ${result.count} follow-up(s) as OVERDUE and synced ${uniquePairsMap.size} lead(s).`,
+      );
     }
   }
 }
