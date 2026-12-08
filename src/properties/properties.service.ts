@@ -81,6 +81,13 @@ export class PropertiesService {
         include: {
           area: true,
           images: true,
+          companies: {
+            include: {
+              company: {
+                select: { id: true, name: true },
+              },
+            },
+          },
         },
       }),
       this.prisma.property.count({ where: whereCondition }),
@@ -95,6 +102,7 @@ export class PropertiesService {
       data: properties,
     };
   }
+
   async findOne(companyId: number, id: number) {
     const property = await this.prisma.property.findFirst({
       where: {
@@ -106,6 +114,13 @@ export class PropertiesService {
         area: true,
         images: true,
         creator: { select: { id: true, name: true, email: true } },
+        companies: {
+          include: {
+            company: {
+              select: { id: true, name: true },
+            },
+          },
+        },
       },
     });
 

@@ -19,7 +19,6 @@ async function main() {
 
   const hashedPassword = await bcrypt.hash('Password@123', 10);
 
-  // 1. إنشاء شركة تجريبية
   const company = await prisma.company.upsert({
     where: { name: 'Nile Horizon Real Estate' },
     update: {},
@@ -32,7 +31,6 @@ async function main() {
     },
   });
 
-  // 2. إنشاء موظفين بمختلف الصلاحيات (OWNER, SALES_MANAGER, SALES_AGENT)
   const owner = await prisma.user.upsert({
     where: { name: 'Abdelhamid (Owner)' },
     update: {},
@@ -89,7 +87,6 @@ async function main() {
     },
   });
 
-  // 3. إنشاء المناطق (Areas)
   const areaNewCairo = await prisma.area.upsert({
     where: { companyId_name: { companyId: company.id, name: 'New Cairo' } },
     update: {},
@@ -123,7 +120,6 @@ async function main() {
     },
   });
 
-  // 4. إنشاء مصادر العملاء (Lead Sources)
   const sourceFacebook = await prisma.leadSource.upsert({
     where: { companyId_name: { companyId: company.id, name: 'Facebook Ads' } },
     update: {},
@@ -138,7 +134,6 @@ async function main() {
     create: { companyId: company.id, name: 'Company Website' },
   });
 
-  // 5. إنشاء عقارات وربطها بالشركة (Properties)
   const existingPropsCount = await prisma.propertyCompany.count({
     where: { companyId: company.id },
   });
@@ -213,15 +208,14 @@ async function main() {
       },
     });
 
-    // 6. إنشاء عملاء (Leads) + المناطق المفضلة + تفاعلات + متابعات
     const lead1 = await prisma.lead.create({
       data: {
         companyId: company.id,
         ownerId: agent1.id,
         createdBy: manager.id,
-        name: 'Karim Mahmoud',
+        name: 'yoya Abdelhamid',
         phone: '+201111111111',
-        email: 'karim.client@gmail.com',
+        email: 'yoyaabd.client@gmail.com',
         sourceId: sourceFacebook.id,
         status: LeadStatus.QUALIFIED,
         budgetMin: 5500000,
@@ -260,7 +254,6 @@ async function main() {
       },
     });
 
-    // إضافة تفاعل ومتابعة للعميل الأول
     await prisma.interaction.create({
       data: {
         companyId: company.id,
