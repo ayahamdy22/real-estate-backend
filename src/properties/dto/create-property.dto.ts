@@ -48,9 +48,14 @@ export class CreatePropertyDto {
   @IsOptional()
   status?: PropertyStatus;
 
-  @Transform(({ value }) =>
-    value === undefined ? undefined : Array.isArray(value) ? value : [value],
-  )
+  @Transform(({ value }) => {
+    if (value === undefined || value === null || value === '') return undefined;
+    const arr = Array.isArray(value) ? value : [value];
+    const cleaned = arr
+      .map((item) => (typeof item === 'string' ? item.trim() : item))
+      .filter((item) => typeof item === 'string' && item.length > 0);
+    return cleaned.length > 0 ? cleaned : undefined;
+  })
   @IsArray()
   @IsString({ each: true })
   @IsOptional()

@@ -26,6 +26,18 @@ import { Roles } from '../common/decorators/roles.decorator';
 import { UserRole } from '@prisma/client';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 
+function propertyImagesInterceptor() {
+  return FilesInterceptor('imagesFiles', 10, {
+    storage: diskStorage({
+      destination: './uploads/properties',
+      filename: (_req, file, callback) => {
+        const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
+        callback(null, `${uniqueSuffix}${extname(file.originalname)}`);
+      },
+    }),
+  });
+}
+
 @ApiTags('Leads')
 @ApiBearerAuth('JWT-auth')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -33,36 +45,37 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 export class PropertiesController {
   constructor(private readonly propertiesService: PropertiesService) {}
 
+  private mergeUploadedImages(
+    dtoImages?: string[] | string,
+    files?: Array<Express.Multer.File>,
+  ): string[] {
+    const urlsFromDto = !dtoImages
+      ? []
+      : Array.isArray(dtoImages)
+        ? dtoImages
+        : [dtoImages];
+
+    const urlsFromFiles =
+      files && files.length > 0
+        ? files.map((file) => `/uploads/properties/${file.filename}`)
+        : [];
+
+    return [...urlsFromDto, ...urlsFromFiles];
+  }
+
   @Roles(UserRole.OWNER, UserRole.ADMIN, UserRole.SALES_MANAGER)
   @Post()
-  @UseInterceptors(
-    FilesInterceptor('imagesFiles', 10, {
-      storage: diskStorage({
-        destination: './uploads/properties',
-        filename: (req, file, callback) => {
-          const uniqueSuffix =
-            Date.now() + '-' + Math.round(Math.random() * 1e9);
-          callback(null, `${uniqueSuffix}${extname(file.originalname)}`);
-        },
-      }),
-    }),
-  )
+  @UseInterceptors(propertyImagesInterceptor())
   async create(
     @CurrentUser() user: ActiveUser,
     @Body() createPropertyDto: CreatePropertyDto,
     @UploadedFiles() files?: Array<Express.Multer.File>,
   ) {
-    let imageUrls = createPropertyDto.images || [];
-    if (files && files.length > 0) {
-      const fileUrls = files.map(
-        (file) => `/uploads/properties/${file.filename}`,
-      );
-      imageUrls = [...imageUrls, ...fileUrls];
-    }
+    const images = this.mergeUploadedImages(createPropertyDto.images, files);
 
     return this.propertiesService.create(user.companyId, user.userId, {
       ...createPropertyDto,
-      images: imageUrls,
+      images,
     });
   }
 
@@ -84,42 +97,21 @@ export class PropertiesController {
 
   @Roles(UserRole.OWNER, UserRole.ADMIN, UserRole.SALES_MANAGER)
   @Patch(':id')
-  @UseInterceptors(
-    FilesInterceptor('imagesFiles', 10, {
-      storage: diskStorage({
-        destination: './uploads/properties',
-        filename: (req, file, callback) => {
-          const uniqueSuffix =
-            Date.now() + '-' + Math.round(Math.random() * 1e9);
-          callback(null, `${uniqueSuffix}${extname(file.originalname)}`);
-        },
-      }),
-    }),
-  )
+  @UseInterceptors(propertyImagesInterceptor())
   async update(
     @CurrentUser('companyId') companyId: number,
     @Param('id') id: string,
     @Body() updatePropertyDto: UpdatePropertyDto,
     @UploadedFiles() files?: Array<Express.Multer.File>,
   ) {
-    let newImages: string[] = [];
-
-    if (updatePropertyDto.images) {
-      newImages = Array.isArray(updatePropertyDto.images)
-        ? updatePropertyDto.images
-        : [updatePropertyDto.images];
-    }
-
-    if (files && files.length > 0) {
-      const fileUrls = files.map(
-        (file) => `/uploads/properties/${file.filename}`,
-      );
-      newImages = [...newImages, ...fileUrls];
-    }
+    const mergedImages = this.mergeUploadedImages(
+      updatePropertyDto.images,
+      files,
+    );
 
     return this.propertiesService.update(companyId, +id, {
       ...updatePropertyDto,
-      images: newImages.length > 0 ? newImages : undefined,
+      images: mergedImages.length > 0 ? mergedImages : undefined,
     });
   }
 
