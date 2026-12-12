@@ -60,4 +60,17 @@ export class PropertyMatchingController {
   ) {
     return this.matchingService.getLeadPropertyInteractions(user, +leadId);
   }
+
+  @Post('properties/:propertyId/release-reservation')
+  releaseReservation(
+    @CurrentUser() user: ActiveUser,
+    @Param('propertyId') propertyId: string,
+    @Body() body?: { notes?: string },
+  ) {
+    return this.matchingService.releaseReservation(
+      user,
+      +propertyId,
+      body?.notes,
+    );
+  }
 }

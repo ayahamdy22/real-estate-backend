@@ -88,6 +88,15 @@ export class PropertiesService {
               },
             },
           },
+          interactions: {
+            where: { type: 'RESERVED' },
+            orderBy: { createdAt: 'desc' },
+            take: 1,
+            include: {
+              lead: { select: { id: true, name: true, phone: true } },
+              user: { select: { id: true, name: true } },
+            },
+          },
         },
       }),
       this.prisma.property.count({ where: whereCondition }),
@@ -119,6 +128,15 @@ export class PropertiesService {
             company: {
               select: { id: true, name: true },
             },
+          },
+        },
+        interactions: {
+          where: { type: 'RESERVED' },
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          include: {
+            lead: { select: { id: true, name: true, phone: true } },
+            user: { select: { id: true, name: true } },
           },
         },
       },

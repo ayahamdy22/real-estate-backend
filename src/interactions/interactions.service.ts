@@ -13,7 +13,6 @@ export class InteractionsService {
     const roleScope =
       user.role === UserRole.SALES_AGENT ? { ownerId: user.userId } : {};
 
-    // 1. التأكد إن العميل موجود في نفس الشركة ومعين للسيلز لو دوره SALES_AGENT
     const lead = await this.prisma.lead.findFirst({
       where: {
         id: dto.leadId,
@@ -44,7 +43,6 @@ export class InteractionsService {
         },
       });
 
-      // تحديث وقت آخر تواصل، وجدولة متابعة لو مبعوتة
       const leadUpdateData: any = { lastContactAt: new Date() };
 
       if (dto.nextFollowUpAt) {

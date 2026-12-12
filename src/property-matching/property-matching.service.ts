@@ -232,6 +232,16 @@ export class PropertyMatchingService {
       );
     }
 
+    if (
+      dto.type === LeadPropertyInteractionType.RESERVED &&
+      property.status === PropertyStatus.RESERVED
+    ) {
+      throw new AppError(
+        `Property #${property.id} is already reserved. Release the current reservation first.`,
+        409,
+      );
+    }
+
     return this.prisma.$transaction(async (tx) => {
       const interaction = await tx.leadPropertyInteraction.create({
         data: {
@@ -243,7 +253,10 @@ export class PropertyMatchingService {
           notes: dto.notes,
         },
         include: {
-          property: { select: { id: true, title: true, price: true } },
+          lead: { select: { id: true, name: true, phone: true } },
+          property: {
+            select: { id: true, title: true, price: true, status: true },
+          },
           user: { select: { id: true, name: true } },
         },
       });
@@ -252,6 +265,13 @@ export class PropertyMatchingService {
         where: { id: dto.leadId },
         data: { lastContactAt: new Date() },
       });
+
+      if (dto.type === LeadPropertyInteractionType.RESERVED) {
+        await tx.property.update({
+          where: { id: dto.propertyId },
+          data: { status: PropertyStatus.RESERVED },
+        });
+      }
 
       const statusMap: Partial<
         Record<LeadPropertyInteractionType, MatchStatus>
@@ -270,6 +290,85 @@ export class PropertyMatchingService {
       }
 
       return interaction;
+    });
+  }
+
+  async releaseReservation(
+    user: ActiveUser,
+    propertyId: number,
+    notes?: string,
+  ) {
+    const property = await this.prisma.property.findFirst({
+      where: {
+        id: propertyId,
+        deletedAt: null,
+        companies: { some: { companyId: user.companyId } },
+      },
+    });
+
+    if (!property) {
+      throw new AppError(
+        `Property with ID ${propertyId} not found in your company`,
+        404,
+      );
+    }
+
+    if (property.status !== PropertyStatus.RESERVED) {
+      throw new AppError(
+        `Property #${property.id} is not currently reserved`,
+        400,
+      );
+    }
+
+    const latestReservation =
+      await this.prisma.leadPropertyInteraction.findFirst({
+        where: {
+          companyId: user.companyId,
+          propertyId,
+          type: LeadPropertyInteractionType.RESERVED,
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+
+    return this.prisma.$transaction(async (tx) => {
+      const updatedProperty = await tx.property.update({
+        where: { id: propertyId },
+        data: { status: PropertyStatus.AVAILABLE },
+      });
+
+      let logEntry = null;
+      if (latestReservation) {
+        logEntry = await tx.leadPropertyInteraction.create({
+          data: {
+            companyId: user.companyId,
+            leadId: latestReservation.leadId,
+            propertyId,
+            userId: user.userId,
+            type: LeadPropertyInteractionType.REJECTED,
+            notes:
+              notes?.trim() || 'Reservation released; unit set to AVAILABLE',
+          },
+          include: {
+            lead: { select: { id: true, name: true, phone: true } },
+            user: { select: { id: true, name: true } },
+          },
+        });
+
+        await tx.leadPropertyMatch.updateMany({
+          where: {
+            leadId: latestReservation.leadId,
+            propertyId,
+            status: MatchStatus.CONVERTED,
+          },
+          data: { status: MatchStatus.INTERESTED },
+        });
+      }
+
+      return {
+        status: 'success',
+        property: updatedProperty,
+        releasedLog: logEntry,
+      };
     });
   }
 

@@ -24,7 +24,6 @@ export class PrismaApiFeatures {
       if (value === undefined || value === '') continue;
 
       if (key.includes('[')) {
-        // مثال: budgetMin[gte]=100000
         const [field, operator] = key.split('[');
         const op = operator.replace(']', ''); // gte, lte, gt, lt
         const numericValue = Number(value);
@@ -34,7 +33,6 @@ export class PrismaApiFeatures {
           [op]: isNaN(numericValue) ? value : numericValue,
         };
       } else {
-        // تحويل القيم الرقمية لو الحقل رقمي (زي sourceId أو ownerId)
         const numericValue = Number(value);
         this.where[key] =
           !isNaN(numericValue) && key.endsWith('Id') ? numericValue : value;
