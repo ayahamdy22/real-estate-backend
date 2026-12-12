@@ -152,18 +152,46 @@ export class PropertiesService {
   async update(companyId: number, id: number, dto: UpdatePropertyDto) {
     await this.findOne(companyId, id);
 
-    const { images, ...updateData } = dto;
+    const { images, removedImageIds, ...updateData } = dto;
 
-    return this.prisma.property.update({
-      where: { id },
-      data: {
-        ...updateData,
-        ...(updateData.areaId ? { areaId: Number(updateData.areaId) } : {}),
-      },
-      include: {
-        area: true,
-        images: true,
-      },
+    return this.prisma.$transaction(async (tx) => {
+      if (removedImageIds && removedImageIds.length > 0) {
+        await tx.propertyImage.deleteMany({
+          where: {
+            id: { in: removedImageIds },
+            propertyId: id,
+          },
+        });
+      }
+
+      if (images && images.length > 0) {
+        const lastImage = await tx.propertyImage.findFirst({
+          where: { propertyId: id },
+          orderBy: { sortOrder: 'desc' },
+          select: { sortOrder: true },
+        });
+        let nextOrder = (lastImage?.sortOrder ?? -1) + 1;
+
+        await tx.propertyImage.createMany({
+          data: images.map((url) => ({
+            propertyId: id,
+            url,
+            sortOrder: nextOrder++,
+          })),
+        });
+      }
+
+      return tx.property.update({
+        where: { id },
+        data: {
+          ...updateData,
+          ...(updateData.areaId ? { areaId: Number(updateData.areaId) } : {}),
+        },
+        include: {
+          area: true,
+          images: { orderBy: { sortOrder: 'asc' } },
+        },
+      });
     });
   }
 

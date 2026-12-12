@@ -48,6 +48,9 @@ export class CreatePropertyDto {
   @IsOptional()
   status?: PropertyStatus;
 
+  @Transform(({ value }) =>
+    value === undefined ? undefined : Array.isArray(value) ? value : [value],
+  )
   @IsArray()
   @IsString({ each: true })
   @IsOptional()

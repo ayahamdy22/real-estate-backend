@@ -84,12 +84,43 @@ export class PropertiesController {
 
   @Roles(UserRole.OWNER, UserRole.ADMIN, UserRole.SALES_MANAGER)
   @Patch(':id')
-  update(
+  @UseInterceptors(
+    FilesInterceptor('imagesFiles', 10, {
+      storage: diskStorage({
+        destination: './uploads/properties',
+        filename: (req, file, callback) => {
+          const uniqueSuffix =
+            Date.now() + '-' + Math.round(Math.random() * 1e9);
+          callback(null, `${uniqueSuffix}${extname(file.originalname)}`);
+        },
+      }),
+    }),
+  )
+  async update(
     @CurrentUser('companyId') companyId: number,
     @Param('id') id: string,
     @Body() updatePropertyDto: UpdatePropertyDto,
+    @UploadedFiles() files?: Array<Express.Multer.File>,
   ) {
-    return this.propertiesService.update(companyId, +id, updatePropertyDto);
+    let newImages: string[] = [];
+
+    if (updatePropertyDto.images) {
+      newImages = Array.isArray(updatePropertyDto.images)
+        ? updatePropertyDto.images
+        : [updatePropertyDto.images];
+    }
+
+    if (files && files.length > 0) {
+      const fileUrls = files.map(
+        (file) => `/uploads/properties/${file.filename}`,
+      );
+      newImages = [...newImages, ...fileUrls];
+    }
+
+    return this.propertiesService.update(companyId, +id, {
+      ...updatePropertyDto,
+      images: newImages.length > 0 ? newImages : undefined,
+    });
   }
 
   @Roles(UserRole.OWNER, UserRole.ADMIN, UserRole.SALES_MANAGER)
