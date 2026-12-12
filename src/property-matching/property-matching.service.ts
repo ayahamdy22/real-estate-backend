@@ -215,7 +215,7 @@ export class PropertyMatchingService {
     user: ActiveUser,
     dto: CreatePropertyMatchingDto,
   ) {
-    await this.validateLeadAccess(user, dto.leadId);
+    const lead = await this.validateLeadAccess(user, dto.leadId);
 
     const property = await this.prisma.property.findFirst({
       where: {
@@ -261,17 +261,50 @@ export class PropertyMatchingService {
         },
       });
 
-      await tx.lead.update({
-        where: { id: dto.leadId },
-        data: { lastContactAt: new Date() },
-      });
+      const leadUpdateData: any = { lastContactAt: new Date() };
 
       if (dto.type === LeadPropertyInteractionType.RESERVED) {
         await tx.property.update({
           where: { id: dto.propertyId },
           data: { status: PropertyStatus.RESERVED },
         });
+
+        await tx.interaction.create({
+          data: {
+            companyId: user.companyId,
+            leadId: dto.leadId,
+            userId: user.userId,
+            type: 'NOTE',
+            content: `Reserved property: ${property.title}${dto.notes ? ` — ${dto.notes}` : ''}`,
+          },
+        });
+
+        const followUpDueAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+        await tx.followUp.create({
+          data: {
+            companyId: user.companyId,
+            leadId: dto.leadId,
+            userId: user.userId,
+            dueAt: followUpDueAt,
+            notes: `Follow up on reservation for "${property.title}"`,
+          },
+        });
+
+        leadUpdateData.nextFollowUpAt = followUpDueAt;
+        if (
+          lead.status === 'INQUIRY' ||
+          lead.status === 'QUALIFIED' ||
+          lead.status === 'SERIOUS' ||
+          lead.status === 'VIEWING'
+        ) {
+          leadUpdateData.status = 'NEGOTIATION';
+        }
       }
+
+      await tx.lead.update({
+        where: { id: dto.leadId },
+        data: leadUpdateData,
+      });
 
       const statusMap: Partial<
         Record<LeadPropertyInteractionType, MatchStatus>
@@ -354,6 +387,16 @@ export class PropertyMatchingService {
           },
         });
 
+        await tx.interaction.create({
+          data: {
+            companyId: user.companyId,
+            leadId: latestReservation.leadId,
+            userId: user.userId,
+            type: 'NOTE',
+            content: `Released reservation for property: ${property.title}${notes?.trim() ? ` — ${notes.trim()}` : ''}`,
+          },
+        });
+
         await tx.leadPropertyMatch.updateMany({
           where: {
             leadId: latestReservation.leadId,
@@ -372,7 +415,6 @@ export class PropertyMatchingService {
     });
   }
 
-  // 5. جلب سجل تفاعلات العميل مع العقارات
   async getLeadPropertyInteractions(user: ActiveUser, leadId: number) {
     await this.validateLeadAccess(user, leadId);
 
