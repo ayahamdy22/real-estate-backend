@@ -429,4 +429,199 @@ export class PropertyMatchingService {
       },
     });
   }
+
+  // 1. matchind leads and property
+  private evaluateLeadPropertyMatch(
+    lead: {
+      propertyType: any;
+      budgetMin: any;
+      budgetMax: any;
+      bedroomsMin: number | null;
+      bedroomsMax: number | null;
+      preferredAreas: { areaId: number }[];
+    },
+    property: {
+      propertyType: any;
+      price: any;
+      areaId: number;
+      bedrooms: number | null;
+      area?: { name: string } | null;
+    },
+  ) {
+    let score = 0;
+    const reasons: string[] = [];
+    const propPrice = Number(property.price);
+    const preferredAreaIds = lead.preferredAreas.map((pa) => pa.areaId);
+    const budgetMin = lead.budgetMin ? Number(lead.budgetMin) : null;
+    const budgetMax = lead.budgetMax ? Number(lead.budgetMax) : null;
+
+    // نوع العقار (35 نقطة)
+    if (lead.propertyType) {
+      if (property.propertyType === lead.propertyType) {
+        score += 35;
+        reasons.push(`Matches type (${property.propertyType})`);
+      }
+    } else {
+      score += 20;
+    }
+
+    // الميزانية (35 نقطة للتطابق، 20 للقريبة ±20%)
+    if (budgetMin !== null || budgetMax !== null) {
+      const min = budgetMin ?? 0;
+      const max = budgetMax ?? Infinity;
+
+      if (propPrice >= min && propPrice <= max) {
+        score += 35;
+        reasons.push('Within exact budget');
+      } else if (
+        propPrice >= min * 0.8 &&
+        propPrice <= (max === Infinity ? Infinity : max * 1.2)
+      ) {
+        score += 20;
+        reasons.push('Close to budget (±20%)');
+      }
+    } else {
+      score += 20;
+    }
+
+    // المنطقة المفضلة (20 نقطة)
+    if (preferredAreaIds.length > 0) {
+      if (preferredAreaIds.includes(property.areaId)) {
+        score += 20;
+        reasons.push(`Preferred area (${property.area?.name || 'Matched'})`);
+      }
+    } else {
+      score += 10;
+    }
+
+    // عدد الغرف (10 نقاط للتطابق، 5 لو فرق غرفة واحدة)
+    if (lead.bedroomsMin !== null || lead.bedroomsMax !== null) {
+      const bMin = lead.bedroomsMin ?? 0;
+      const bMax = lead.bedroomsMax ?? 99;
+      if (
+        property.bedrooms !== null &&
+        property.bedrooms >= bMin &&
+        property.bedrooms <= bMax
+      ) {
+        score += 10;
+        reasons.push(`Matches bedrooms (${property.bedrooms})`);
+      } else if (
+        property.bedrooms !== null &&
+        Math.abs(property.bedrooms - bMin) === 1
+      ) {
+        score += 5;
+        reasons.push(`Close bedrooms (${property.bedrooms})`);
+      }
+    } else {
+      score += 5;
+    }
+
+    return {
+      score,
+      reasonText: reasons.join(' | ') || 'General match',
+      reasons,
+    };
+  }
+
+  //  matching leads
+  async getMatchingLeadsForProperty(user: ActiveUser, propertyId: number) {
+    const property = await this.prisma.property.findFirst({
+      where: {
+        id: propertyId,
+        deletedAt: null,
+        companies: { some: { companyId: user.companyId } },
+      },
+      include: {
+        area: { select: { id: true, name: true } },
+      },
+    });
+
+    if (!property) {
+      throw new AppError(
+        `Property with ID ${propertyId} not found in your company`,
+        404,
+      );
+    }
+
+    const roleScope =
+      user.role === UserRole.SALES_AGENT ? { ownerId: user.userId } : {};
+
+    const activeLeads = await this.prisma.lead.findMany({
+      where: {
+        companyId: user.companyId,
+        deletedAt: null,
+        status: { notIn: ['WON', 'LOST', 'ARCHIVED'] },
+        ...roleScope,
+      },
+      include: {
+        preferredAreas: {
+          include: { area: { select: { id: true, name: true } } },
+        },
+        owner: { select: { id: true, name: true } },
+      },
+    });
+
+    const exactMatches: any[] = [];
+    const nearestLeads: any[] = [];
+
+    for (const lead of activeLeads) {
+      const { score, reasonText, reasons } = this.evaluateLeadPropertyMatch(
+        lead,
+        property,
+      );
+
+      //if match 40% or more
+      if (score >= 40) {
+        const savedMatch = await this.prisma.leadPropertyMatch.upsert({
+          where: {
+            leadId_propertyId: {
+              leadId: lead.id,
+              propertyId: property.id,
+            },
+          },
+          update: {
+            score,
+            reason: reasonText,
+          },
+          create: {
+            leadId: lead.id,
+            propertyId: property.id,
+            score,
+            status: MatchStatus.SUGGESTED,
+            reason: reasonText,
+          },
+        });
+
+        exactMatches.push({
+          matchId: savedMatch.id,
+          matchStatus: savedMatch.status,
+          score,
+          isExactMatch: true,
+          reasons,
+          lead,
+        });
+      } else if (score >= 20) {
+        // if match less 40 and more than 20
+        nearestLeads.push({
+          matchId: null,
+          matchStatus: null,
+          score,
+          isExactMatch: false,
+          reasons,
+          lead,
+        });
+      }
+    }
+
+    exactMatches.sort((a, b) => b.score - a.score);
+    nearestLeads.sort((a, b) => b.score - a.score);
+
+    return {
+      status: 'success',
+      propertyId: property.id,
+      matchesCount: exactMatches.length,
+      nearestCount: nearestLeads.length,
+      data: [...exactMatches, ...nearestLeads.slice(0, 5)],
+    };
+  }
 }

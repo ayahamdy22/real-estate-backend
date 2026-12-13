@@ -73,4 +73,12 @@ export class PropertyMatchingController {
       body?.notes,
     );
   }
+
+  @Get('properties/:propertyId/leads')
+  getMatchingLeadsForProperty(
+    @CurrentUser() user: ActiveUser,
+    @Param('propertyId') propertyId: string,
+  ) {
+    return this.matchingService.getMatchingLeadsForProperty(user, +propertyId);
+  }
 }

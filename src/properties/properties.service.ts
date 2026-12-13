@@ -1,14 +1,21 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreatePropertyDto } from './dto/create-property.dto';
 import { UpdatePropertyDto } from './dto/update-property.dto';
 import { FilterPropertyDto } from './dto/filter-property.dto';
 import { PrismaApiFeatures } from '../common/utils/prisma-api-features';
 import { AppError } from '../common/errors/app.error';
+import { PropertyMatchingService } from '../property-matching/property-matching.service';
+import { UserRole } from '@prisma/client';
 
 @Injectable()
 export class PropertiesService {
-  constructor(private prisma: PrismaService) {}
+  private readonly logger = new Logger(PropertiesService.name);
+
+  constructor(
+    private prisma: PrismaService,
+    private propertyMatchingService: PropertyMatchingService,
+  ) {}
 
   async create(companyId: number, userId: number, dto: CreatePropertyDto) {
     const area = await this.prisma.area.findFirst({
@@ -24,7 +31,7 @@ export class PropertiesService {
 
     const { images, ...propertyData } = dto;
 
-    return this.prisma.property.create({
+    const createdProperty = await this.prisma.property.create({
       data: {
         ...propertyData,
         areaId: Number(dto.areaId),
@@ -45,6 +52,26 @@ export class PropertiesService {
         area: true,
       },
     });
+
+    // تشغيل المطابقة تلقائياً لكل عملاء الشركة وتسجيلهم في LeadPropertyMatch
+    if (createdProperty.status === 'AVAILABLE') {
+      try {
+        await this.propertyMatchingService.getMatchingLeadsForProperty(
+          {
+            userId,
+            companyId,
+            role: UserRole.ADMIN,
+          },
+          createdProperty.id,
+        );
+      } catch (err) {
+        this.logger.warn(
+          `Auto-matching skipped for property #${createdProperty.id}: ${(err as Error).message}`,
+        );
+      }
+    }
+
+    return createdProperty;
   }
 
   async findAll(companyId: number, query: FilterPropertyDto) {
