@@ -16,6 +16,18 @@ export class FollowUpsService {
   constructor(private prisma: PrismaService) {}
   private readonly logger = new Logger(FollowUpsService.name);
 
+  private ensureNotPastDueDate(dueAt: string | Date) {
+    const dueDate = new Date(dueAt);
+    if (Number.isNaN(dueDate.getTime())) {
+      throw new AppError('Invalid follow-up due date', 400);
+    }
+
+    const minAllowedTime = Date.now() - 60 * 1000;
+    if (dueDate.getTime() < minAllowedTime) {
+      throw new AppError('Follow-up due date cannot be in the past', 400);
+    }
+  }
+
   private async syncLeadNextFollowUp(
     tx: any,
     companyId: number,
@@ -39,6 +51,8 @@ export class FollowUpsService {
   }
 
   async create(user: ActiveUser, dto: CreateFollowUpDto) {
+    this.ensureNotPastDueDate(dto.dueAt);
+
     const roleScope =
       user.role === UserRole.SALES_AGENT ? { ownerId: user.userId } : {};
 
@@ -178,6 +192,10 @@ export class FollowUpsService {
   }
 
   async update(user: ActiveUser, id: number, dto: UpdateFollowUpDto) {
+    if (dto.dueAt) {
+      this.ensureNotPastDueDate(dto.dueAt);
+    }
+
     const roleScope =
       user.role === UserRole.SALES_AGENT
         ? { lead: { ownerId: user.userId } }
