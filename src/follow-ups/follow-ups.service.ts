@@ -1,7 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateFollowUpDto } from './dto/create-follow-up.dto';
-import { UpdateFollowUpStatusDto } from './dto/update-follow-up-status.dto';
+import {
+  UpdateFollowUpDto,
+  UpdateFollowUpStatusDto,
+} from './dto/update-follow-up.dto';
 import { AppError } from '../common/errors/app.error';
 import { PrismaApiFeatures } from '../common/utils/prisma-api-features';
 import { FollowUpStatus, UserRole } from '@prisma/client';
@@ -116,6 +119,110 @@ export class FollowUpsService {
     };
   }
 
+  async getStats(user: ActiveUser) {
+    const roleScope =
+      user.role === UserRole.SALES_AGENT
+        ? { lead: { ownerId: user.userId, deletedAt: null } }
+        : { lead: { deletedAt: null } };
+
+    const baseWhere = {
+      companyId: user.companyId,
+      ...roleScope,
+    };
+
+    const now = new Date();
+    const startOfToday = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate(),
+    );
+    const endOfToday = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() + 1,
+    );
+
+    const [overdue, dueToday, pending, completed] = await Promise.all([
+      this.prisma.followUp.count({
+        where: {
+          ...baseWhere,
+          OR: [
+            { status: FollowUpStatus.OVERDUE },
+            { status: FollowUpStatus.PENDING, dueAt: { lt: now } },
+          ],
+        },
+      }),
+      this.prisma.followUp.count({
+        where: {
+          ...baseWhere,
+          status: { in: [FollowUpStatus.PENDING, FollowUpStatus.OVERDUE] },
+          dueAt: { gte: startOfToday, lt: endOfToday },
+        },
+      }),
+      this.prisma.followUp.count({
+        where: {
+          ...baseWhere,
+          status: FollowUpStatus.PENDING,
+          dueAt: { gte: now },
+        },
+      }),
+      this.prisma.followUp.count({
+        where: {
+          ...baseWhere,
+          status: FollowUpStatus.COMPLETED,
+        },
+      }),
+    ]);
+
+    return { overdue, dueToday, pending, completed };
+  }
+
+  async update(user: ActiveUser, id: number, dto: UpdateFollowUpDto) {
+    const roleScope =
+      user.role === UserRole.SALES_AGENT
+        ? { lead: { ownerId: user.userId } }
+        : {};
+
+    const existing = await this.prisma.followUp.findFirst({
+      where: {
+        id,
+        companyId: user.companyId,
+        ...roleScope,
+      },
+    });
+
+    if (!existing) {
+      throw new AppError(
+        `Follow-up with ID ${id} not found or access denied`,
+        404,
+      );
+    }
+
+    const nextDueAt = dto.dueAt ? new Date(dto.dueAt) : existing.dueAt;
+    const shouldResetToPending =
+      dto.dueAt &&
+      nextDueAt > new Date() &&
+      existing.status === FollowUpStatus.OVERDUE;
+
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.followUp.update({
+        where: { id },
+        data: {
+          ...(dto.dueAt ? { dueAt: nextDueAt } : {}),
+          ...(dto.notes !== undefined ? { notes: dto.notes } : {}),
+          ...(shouldResetToPending ? { status: FollowUpStatus.PENDING } : {}),
+        },
+        include: {
+          lead: { select: { id: true, name: true, phone: true, status: true } },
+          user: { select: { id: true, name: true } },
+        },
+      });
+
+      await this.syncLeadNextFollowUp(tx, user.companyId, existing.leadId);
+      return updated;
+    });
+  }
+
   async updateStatus(
     user: ActiveUser,
     id: number,
@@ -151,6 +258,25 @@ export class FollowUpsService {
             dto.status === FollowUpStatus.COMPLETED ? new Date() : null,
         },
       });
+
+      if (dto.status === FollowUpStatus.COMPLETED) {
+        const summaryNote =
+          dto.notes?.trim() || existing.notes || 'Follow-up task';
+        await tx.interaction.create({
+          data: {
+            companyId: user.companyId,
+            leadId: existing.leadId,
+            userId: user.userId,
+            type: 'CALL',
+            content: `Completed follow-up: ${summaryNote}`,
+          },
+        });
+
+        await tx.lead.update({
+          where: { id: existing.leadId },
+          data: { lastContactAt: new Date() },
+        });
+      }
 
       await this.syncLeadNextFollowUp(tx, user.companyId, existing.leadId);
       return updated;

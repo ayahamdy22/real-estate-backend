@@ -10,7 +10,10 @@ import {
 } from '@nestjs/common';
 import { FollowUpsService } from './follow-ups.service';
 import { CreateFollowUpDto } from './dto/create-follow-up.dto';
-import { UpdateFollowUpStatusDto } from './dto/update-follow-up-status.dto';
+import {
+  UpdateFollowUpDto,
+  UpdateFollowUpStatusDto,
+} from './dto/update-follow-up.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import type { ActiveUser } from '../common/decorators/current-user.decorator';
@@ -34,6 +37,20 @@ export class FollowUpsController {
     @Query() query: Record<string, any>,
   ) {
     return this.followUpsService.findAll(user, query);
+  }
+
+  @Get('stats')
+  getStats(@CurrentUser() user: ActiveUser) {
+    return this.followUpsService.getStats(user);
+  }
+
+  @Patch(':id')
+  update(
+    @CurrentUser() user: ActiveUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateFollowUpDto,
+  ) {
+    return this.followUpsService.update(user, +id, dto);
   }
 
   @Patch(':id/status')
