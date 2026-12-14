@@ -109,19 +109,96 @@ export class FollowUpsService {
       companyId: user.companyId,
     };
 
-    const [followUps, total] = await Promise.all([
-      this.prisma.followUp.findMany({
+    const total = await this.prisma.followUp.count({ where: whereCondition });
+
+    if (query.sort) {
+      const followUps = await this.prisma.followUp.findMany({
         where: whereCondition,
-        orderBy: query.sort ? features.orderBy : { dueAt: 'asc' },
+        orderBy: features.orderBy,
         skip: features.skip,
         take: features.take,
         include: {
           lead: { select: { id: true, name: true, phone: true, status: true } },
           user: { select: { id: true, name: true } },
         },
-      }),
-      this.prisma.followUp.count({ where: whereCondition }),
-    ]);
+      });
+
+      return {
+        status: 'success',
+        results: followUps.length,
+        total,
+        page: Number(query.page) || 1,
+        totalPages: Math.ceil(total / features.take),
+        data: followUps,
+      };
+    }
+
+    const conditions: string[] = [`f.companyId = ?`, `l.deletedAt IS NULL`];
+    const params: any[] = [user.companyId];
+
+    if (user.role === UserRole.SALES_AGENT) {
+      conditions.push(`l.ownerId = ?`);
+      params.push(user.userId);
+    }
+
+    if (query.status && Object.values(FollowUpStatus).includes(query.status)) {
+      conditions.push(`f.status = ?`);
+      params.push(query.status);
+    }
+
+    if (typeof query.notes === 'string' && query.notes.trim()) {
+      conditions.push(`f.notes LIKE ?`);
+      params.push(`%${query.notes.trim()}%`);
+    }
+
+    const whereSql = conditions.join(' AND ');
+    const rankExpr = `
+      CASE
+        WHEN f.status = 'OVERDUE' OR (f.status = 'PENDING' AND f.dueAt < NOW(3)) THEN 0
+        WHEN f.status = 'PENDING' THEN 1
+        ELSE 2
+      END
+    `;
+
+    const orderedRows = await this.prisma.$queryRawUnsafe<
+      Array<{ id: number }>
+    >(
+      `
+      SELECT f.id
+      FROM FollowUp f
+      INNER JOIN \`Lead\` l ON l.id = f.leadId
+      WHERE ${whereSql}
+      ORDER BY
+        ${rankExpr} ASC,
+        CASE WHEN ${rankExpr} = 2 THEN f.dueAt END DESC,
+        CASE WHEN ${rankExpr} <> 2 THEN f.dueAt END ASC,
+        f.id ASC
+      LIMIT ? OFFSET ?
+      `,
+      ...params,
+      features.take,
+      features.skip,
+    );
+
+    const pageIds = orderedRows.map((r) => r.id);
+
+    const rawFollowUps =
+      pageIds.length > 0
+        ? await this.prisma.followUp.findMany({
+            where: { id: { in: pageIds } },
+            include: {
+              lead: {
+                select: { id: true, name: true, phone: true, status: true },
+              },
+              user: { select: { id: true, name: true } },
+            },
+          })
+        : [];
+
+    const orderMap = new Map(pageIds.map((id, idx) => [id, idx]));
+    const followUps = rawFollowUps.sort(
+      (a, b) => (orderMap.get(a.id) ?? 0) - (orderMap.get(b.id) ?? 0),
+    );
 
     return {
       status: 'success',
