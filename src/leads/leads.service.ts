@@ -79,8 +79,24 @@ export class LeadsService {
   }
 
   async findAll(user: ActiveUser, query: Record<string, any>) {
-    const features = new PrismaApiFeatures(query)
-      .filter(['name', 'phone', 'email'])
+    const searchTerm =
+      typeof query.search === 'string' && query.search.trim()
+        ? query.search.trim()
+        : typeof query.name === 'string' && query.name.trim()
+          ? query.name.trim()
+          : typeof query.phone === 'string' && query.phone.trim()
+            ? query.phone.trim()
+            : undefined;
+
+    const cleanQuery = { ...query };
+    delete cleanQuery.search;
+    if (searchTerm) {
+      delete cleanQuery.name;
+      delete cleanQuery.phone;
+    }
+
+    const features = new PrismaApiFeatures(cleanQuery)
+      .filter(['email'])
       .sort()
       .paginate()
       .build();
@@ -93,6 +109,12 @@ export class LeadsService {
       ...roleScope,
       companyId: user.companyId,
       deletedAt: null,
+      ...(searchTerm && {
+        OR: [
+          { name: { contains: searchTerm } },
+          { phone: { contains: searchTerm } },
+        ],
+      }),
     };
 
     const [leads, total] = await Promise.all([
