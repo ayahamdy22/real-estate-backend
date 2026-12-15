@@ -30,9 +30,18 @@ export class LeadsService {
     });
 
     if (existingLead) {
+      const isPhoneMatch = existingLead.phone === createLeadDto.phone;
+      const conflictField = isPhoneMatch ? 'phone number' : 'email address';
       const ownerName = existingLead.owner?.name || 'another agent';
+
+      const leadInfo =
+        user.role === UserRole.SALES_AGENT &&
+        existingLead.ownerId !== user.userId
+          ? ''
+          : ` (${existingLead.name})`;
+
       throw new AppError(
-        `A lead with this phone or email already exists (${existingLead.name}), assigned to ${ownerName}`,
+        `A lead with this ${conflictField} already exists${leadInfo}, assigned to ${ownerName}.`,
         409,
       );
     }
