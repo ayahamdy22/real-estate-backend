@@ -16,9 +16,13 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
-import type { ActiveUser } from '../common/decorators/current-user.decorator';
+import { ActiveUser } from '../common/decorators/current-user.decorator';
 import { UserRole } from '@prisma/client';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import {
+  ChangePasswordDto,
+  UpdateMyProfileDto,
+} from './dto/update-profile.dto';
 
 @ApiTags('Leads')
 @ApiBearerAuth('JWT-auth')
@@ -48,6 +52,22 @@ export class UsersController {
   @Get('me')
   getMyProfile(@CurrentUser() user: ActiveUser) {
     return this.usersService.findOne(user.companyId, user.userId);
+  }
+
+  @Patch('me')
+  updateMyProfile(
+    @CurrentUser() user: ActiveUser,
+    @Body() dto: UpdateMyProfileDto,
+  ) {
+    return this.usersService.updateMyProfile(user.companyId, user.userId, dto);
+  }
+
+  @Patch('me/password')
+  changePassword(
+    @CurrentUser() user: ActiveUser,
+    @Body() dto: ChangePasswordDto,
+  ) {
+    return this.usersService.changePassword(user.companyId, user.userId, dto);
   }
 
   @Get(':id')

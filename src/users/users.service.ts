@@ -165,4 +165,52 @@ export class UsersService {
       message: 'User deactivated and removed successfully',
     };
   }
+
+  async updateMyProfile(
+    companyId: number,
+    userId: number,
+    dto: { name?: string; phone?: string },
+  ) {
+    await this.findOne(companyId, userId);
+
+    return this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+        ...(dto.phone !== undefined ? { phone: dto.phone.trim() } : {}),
+      },
+      select: this.safeUserSelect,
+    });
+  }
+
+  async changePassword(
+    companyId: number,
+    userId: number,
+    dto: { currentPassword: string; newPassword: string },
+  ) {
+    const user = await this.prisma.user.findFirst({
+      where: { id: userId, companyId, deletedAt: null },
+    });
+
+    if (!user) {
+      throw new AppError('User not found', 404);
+    }
+
+    const isMatch = await bcrypt.compare(dto.currentPassword, user.password);
+    if (!isMatch) {
+      throw new AppError('Current password is incorrect', 400);
+    }
+
+    const hashedPassword = await bcrypt.hash(dto.newPassword, 10);
+
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { password: hashedPassword },
+    });
+
+    return {
+      status: 'success',
+      message: 'Password updated successfully',
+    };
+  }
 }
