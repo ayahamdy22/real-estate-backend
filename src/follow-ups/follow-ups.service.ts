@@ -28,6 +28,41 @@ export class FollowUpsService {
     }
   }
 
+  /**
+   * Start (inclusive) and end (exclusive) of "today" in the app timezone.
+   * Used by both the list filter and the stats so the card count and the
+   * list always match. Set APP_TIMEZONE to any IANA zone (default: Cairo).
+   */
+  private getTodayRange(timeZone = process.env.APP_TIMEZONE || 'Africa/Cairo') {
+    const now = new Date();
+
+    const [y, m, d] = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    })
+      .format(now)
+      .split('-')
+      .map(Number);
+
+    const zoneOffset = (date: Date) => {
+      const inZone = new Date(date.toLocaleString('en-US', { timeZone }));
+      const inUtc = new Date(date.toLocaleString('en-US', { timeZone: 'UTC' }));
+      return inZone.getTime() - inUtc.getTime();
+    };
+
+    const midnight = (year: number, month: number, day: number) => {
+      const guess = new Date(Date.UTC(year, month, day));
+      return new Date(guess.getTime() - zoneOffset(guess));
+    };
+
+    return {
+      start: midnight(y, m - 1, d),
+      end: midnight(y, m - 1, d + 1),
+    };
+  }
+
   private async syncLeadNextFollowUp(
     tx: any,
     companyId: number,
@@ -98,20 +133,23 @@ export class FollowUpsService {
       .paginate()
       .build();
 
-    const roleScope =
-      user.role === UserRole.SALES_AGENT
-        ? { lead: { ownerId: user.userId, deletedAt: null } }
-        : { lead: { deletedAt: null } };
-
-    const whereCondition = {
-      ...features.where,
-      ...roleScope,
-      companyId: user.companyId,
-    };
-
-    const total = await this.prisma.followUp.count({ where: whereCondition });
-
+    // Explicit sort: simple Prisma path (dueToday is not applied here)
     if (query.sort) {
+      const roleScope =
+        user.role === UserRole.SALES_AGENT
+          ? { lead: { ownerId: user.userId, deletedAt: null } }
+          : { lead: { deletedAt: null } };
+
+      const whereCondition = {
+        ...features.where,
+        ...roleScope,
+        companyId: user.companyId,
+      };
+
+      const total = await this.prisma.followUp.count({
+        where: whereCondition,
+      });
+
       const followUps = await this.prisma.followUp.findMany({
         where: whereCondition,
         orderBy: features.orderBy,
@@ -133,6 +171,7 @@ export class FollowUpsService {
       };
     }
 
+    // Default path: smart ordering (overdue first) with raw SQL
     const conditions: string[] = [`f.companyId = ?`, `l.deletedAt IS NULL`];
     const params: any[] = [user.companyId];
 
@@ -146,12 +185,37 @@ export class FollowUpsService {
       params.push(query.status);
     }
 
+    const wantsDueToday = query.dueToday === true || query.dueToday === 'true';
+
+    if (wantsDueToday) {
+      const { start, end } = this.getTodayRange();
+      // Same definition as getStats().dueToday
+      conditions.push(`f.status IN ('PENDING', 'OVERDUE')`);
+      conditions.push(`f.dueAt >= ? AND f.dueAt < ?`);
+      params.push(start, end);
+    }
+
     if (typeof query.notes === 'string' && query.notes.trim()) {
       conditions.push(`f.notes LIKE ?`);
       params.push(`%${query.notes.trim()}%`);
     }
 
     const whereSql = conditions.join(' AND ');
+
+    // Count with the exact same conditions as the page query
+    const countRows = await this.prisma.$queryRawUnsafe<
+      Array<{ total: bigint | number }>
+    >(
+      `
+      SELECT COUNT(*) AS total
+      FROM FollowUp f
+      INNER JOIN \`Lead\` l ON l.id = f.leadId
+      WHERE ${whereSql}
+      `,
+      ...params,
+    );
+    const total = Number(countRows[0]?.total ?? 0);
+
     const rankExpr = `
       CASE
         WHEN f.status = 'OVERDUE' OR (f.status = 'PENDING' AND f.dueAt < NOW(3)) THEN 0
@@ -222,16 +286,7 @@ export class FollowUpsService {
     };
 
     const now = new Date();
-    const startOfToday = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate(),
-    );
-    const endOfToday = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate() + 1,
-    );
+    const { start: startOfToday, end: endOfToday } = this.getTodayRange();
 
     const [overdue, dueToday, pending, completed] = await Promise.all([
       this.prisma.followUp.count({
