@@ -237,6 +237,7 @@ export class UsersService {
       data: {
         deletedAt: new Date(),
         status: UserStatus.SUSPENDED,
+        phone: null,
       },
     });
 
@@ -245,7 +246,6 @@ export class UsersService {
       message: 'User deactivated and removed successfully',
     };
   }
-
   async updateMyProfile(
     companyId: number,
     userId: number,
