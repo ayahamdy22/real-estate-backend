@@ -1,12 +1,11 @@
 generator client {
- provider = "prisma-client-js"
+  provider = "prisma-client-js"
 }
 
 datasource db {
-  provider="mysql"
-  url= env("DATABASE_URL")
+  provider = "mysql"
+  url      = env("DATABASE_URL")
 }
-
 
 // ============================================================
 // ENUMS
@@ -105,21 +104,20 @@ enum MatchStatus {
   CONVERTED
 }
 
-
 // ============================================================
 // COMPANY
 // ============================================================
 
 model Company {
   id       Int     @id @default(autoincrement())
-  name     String @unique
+  name     String  @unique
   email    String? @unique
   phone    String?
   website  String?
   isActive Boolean @default(true)
 
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
   deletedAt DateTime?
 
   users        User[]
@@ -136,7 +134,6 @@ model Company {
   @@index([deletedAt])
 }
 
-
 // ============================================================
 // USER
 // ============================================================
@@ -145,38 +142,38 @@ model User {
   id        Int @id @default(autoincrement())
   companyId Int
 
-  name     String @unique
+  name     String  @unique
   email    String
   password String
-  phone     String?
+  phone    String?
 
   role   UserRole   @default(SALES_AGENT)
   status UserStatus @default(ACTIVE)
 
   lastLoginAt DateTime?
 
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
   deletedAt DateTime?
 
   company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
-  ownedLeads Lead[] @relation("LeadOwner")
+  ownedLeads   Lead[] @relation("LeadOwner")
   createdLeads Lead[] @relation("LeadCreator")
 
   interactions Interaction[]
-  followUps FollowUp[]
+  followUps    FollowUp[]
 
   createdProperties Property[] @relation("PropertyCreator")
 
   propertyInteractions LeadPropertyInteraction[]
 
   @@unique([companyId, email])
+  @@unique([companyId, phone])
   @@index([companyId])
   @@index([companyId, role])
   @@index([companyId, status])
 }
-
 
 // ============================================================
 // LEAD SOURCE
@@ -199,7 +196,6 @@ model LeadSource {
   @@unique([companyId, name])
   @@index([companyId, isActive])
 }
-
 
 // ============================================================
 // AREA
@@ -228,48 +224,49 @@ model Area {
   @@index([companyId, isActive])
 }
 
-
 // ============================================================
 // LEAD
 // ============================================================
 
 model Lead {
-  id        Int @id @default(autoincrement())
+  id        Int        @id @default(autoincrement())
   companyId Int
   ownerId   Int?
   createdBy Int?
-  name  String
-  phone String
-  email String?
-  sourceId Int?
-  status LeadStatus @default(INQUIRY)
+  name      String
+  phone     String
+  email     String?
+  sourceId  Int?
+  status    LeadStatus @default(INQUIRY)
+
   budgetMin Decimal? @db.Decimal(15, 2)
   budgetMax Decimal? @db.Decimal(15, 2)
+
   propertyType PropertyType?
-  bedroomsMin Int?
-  bedroomsMax Int?
-  notes String? @db.Text
+  bedroomsMin  Int?
+  bedroomsMax  Int?
+
+  notes          String?   @db.Text
   lastContactAt  DateTime?
   nextFollowUpAt DateTime?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
   deletedAt DateTime?
-  
+
   company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
-  owner User? @relation("LeadOwner", fields: [ownerId], references: [id], onDelete: SetNull)
-
-  creator User? @relation("LeadCreator", fields: [createdBy], references: [id], onDelete: SetNull)
-
-  source LeadSource? @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  owner   User?       @relation("LeadOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  creator User?       @relation("LeadCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+  source  LeadSource? @relation(fields: [sourceId], references: [id], onDelete: SetNull)
 
   preferredAreas LeadPreferredArea[]
 
   interactions Interaction[]
-  followUps FollowUp[]
+  followUps    FollowUp[]
 
   propertyInteractions LeadPropertyInteraction[]
-  matches LeadPropertyMatch[]
+  matches              LeadPropertyMatch[]
 
   @@index([companyId])
   @@index([companyId, status])
@@ -280,7 +277,6 @@ model Lead {
   @@index([phone])
   @@index([deletedAt])
 }
-
 
 // ============================================================
 // LEAD PREFERRED AREAS
@@ -295,14 +291,12 @@ model LeadPreferredArea {
   createdAt DateTime @default(now())
 
   lead Lead @relation(fields: [leadId], references: [id], onDelete: Cascade)
-
   area Area @relation(fields: [areaId], references: [id], onDelete: Cascade)
 
   @@unique([leadId, areaId])
   @@index([leadId])
   @@index([areaId])
 }
-
 
 // ============================================================
 // PROPERTY
@@ -329,8 +323,8 @@ model Property {
 
   createdBy Int?
 
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
   deletedAt DateTime?
 
   area Area @relation(fields: [areaId], references: [id], onDelete: Restrict)
@@ -338,10 +332,8 @@ model Property {
   creator User? @relation("PropertyCreator", fields: [createdBy], references: [id], onDelete: SetNull)
 
   companies PropertyCompany[]
-
-  images PropertyImage[]
-
-  matches LeadPropertyMatch[]
+  images    PropertyImage[]
+  matches   LeadPropertyMatch[]
 
   interactions LeadPropertyInteraction[]
 
@@ -352,7 +344,6 @@ model Property {
   @@index([areaId, propertyType, price])
   @@index([deletedAt])
 }
-
 
 // ============================================================
 // COMPANY <-> PROPERTY
@@ -367,22 +358,20 @@ model PropertyCompany {
   partnerType PartnerType @default(AGENCY)
 
   commissionType  CommissionType?
-  commissionValue Decimal? @db.Decimal(15, 2)
+  commissionValue Decimal?        @db.Decimal(15, 2)
 
   notes String? @db.Text
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
-
+  company  Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
   property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
 
   @@unique([companyId, propertyId])
   @@index([companyId])
   @@index([propertyId])
 }
-
 
 // ============================================================
 // PROPERTY IMAGE
@@ -406,7 +395,6 @@ model PropertyImage {
   @@index([propertyId, sortOrder])
 }
 
-
 // ============================================================
 // INTERACTION
 // ============================================================
@@ -425,17 +413,14 @@ model Interaction {
   createdAt DateTime @default(now())
 
   company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
-
-  lead Lead @relation(fields: [leadId], references: [id], onDelete: Cascade)
-
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lead    Lead    @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([companyId])
   @@index([leadId])
   @@index([userId])
   @@index([leadId, createdAt])
 }
-
 
 // ============================================================
 // FOLLOW UP
@@ -460,17 +445,14 @@ model FollowUp {
   updatedAt DateTime @updatedAt
 
   company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
-
-  lead Lead @relation(fields: [leadId], references: [id], onDelete: Cascade)
-
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lead    Lead    @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([companyId])
   @@index([leadId])
   @@index([userId])
   @@index([companyId, status, dueAt])
 }
-
 
 // ============================================================
 // LEAD <-> PROPERTY INTERACTION
@@ -490,13 +472,10 @@ model LeadPropertyInteraction {
 
   createdAt DateTime @default(now())
 
-  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
-
-  lead Lead @relation(fields: [leadId], references: [id], onDelete: Cascade)
-
+  company  Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  lead     Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
   property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
-
-  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+  user     User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   @@index([companyId])
   @@index([leadId])
@@ -504,7 +483,6 @@ model LeadPropertyInteraction {
   @@index([leadId, propertyId])
   @@index([leadId, createdAt])
 }
-
 
 // ============================================================
 // LEAD <-> PROPERTY MATCH
@@ -525,8 +503,7 @@ model LeadPropertyMatch {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  lead Lead @relation(fields: [leadId], references: [id], onDelete: Cascade)
-
+  lead     Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
   property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
 
   @@unique([leadId, propertyId])

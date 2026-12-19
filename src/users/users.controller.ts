@@ -15,8 +15,10 @@ import { UpdateUserDto } from './dto/update-user.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
-import { CurrentUser } from '../common/decorators/current-user.decorator';
-import { ActiveUser } from '../common/decorators/current-user.decorator';
+import {
+  CurrentUser,
+  ActiveUser,
+} from '../common/decorators/current-user.decorator';
 import { UserRole } from '@prisma/client';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import {
@@ -24,7 +26,7 @@ import {
   UpdateMyProfileDto,
 } from './dto/update-profile.dto';
 
-@ApiTags('Leads')
+@ApiTags('Users')
 @ApiBearerAuth('JWT-auth')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('users')

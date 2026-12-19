@@ -4,7 +4,7 @@ import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { PrismaApiFeatures } from '../common/utils/prisma-api-features';
 import { AppError } from '../common/errors/app.error';
-import { UserRole, UserStatus } from '@prisma/client';
+import { Prisma, UserRole, UserStatus } from '@prisma/client';
 
 import * as bcrypt from 'bcrypt';
 
@@ -24,14 +24,60 @@ export class UsersService {
     createdAt: true,
   };
 
+  private normalizePhone(phone?: string | null): string | null {
+    if (!phone) return null;
+    const digits = phone.replace(/[^\d+]/g, '').trim();
+    if (!digits) return null;
+
+    if (digits.startsWith('00')) {
+      return `+${digits.slice(2)}`;
+    }
+    if (/^01[0125]\d{8}$/.test(digits)) {
+      return `+2${digits}`;
+    }
+    return digits;
+  }
+
+  private async assertPhoneUnique(
+    companyId: number,
+    phone: string | null,
+    excludeUserId?: number,
+  ) {
+    if (!phone) return;
+
+    const existing = await this.prisma.user.findFirst({
+      where: {
+        companyId,
+        phone,
+        deletedAt: null,
+        ...(excludeUserId ? { id: { not: excludeUserId } } : {}),
+      },
+      select: { id: true },
+    });
+
+    if (existing) {
+      throw new AppError(
+        'This phone number is already used by another user in your company',
+        409,
+      );
+    }
+  }
+
+  private isPrismaUniqueError(err: unknown): boolean {
+    return (
+      err instanceof Prisma.PrismaClientKnownRequestError &&
+      err.code === 'P2002'
+    );
+  }
+
   async create(companyId: number, currentUserRole: string, dto: CreateUserDto) {
     if (dto.role === UserRole.OWNER && currentUserRole !== UserRole.OWNER) {
       throw new AppError('Only a company OWNER can assign the OWNER role', 403);
     }
 
     const email = dto.email.toLowerCase().trim();
+    const normalizedPhone = this.normalizePhone(dto.phone);
 
-    // البحث بـ companyId + email لأن الـ Unique مركب في الـ Schema
     const existingUser = await this.prisma.user.findFirst({
       where: { companyId, email, deletedAt: null },
     });
@@ -43,20 +89,32 @@ export class UsersService {
       );
     }
 
+    await this.assertPhoneUnique(companyId, normalizedPhone);
+
     const hashedPassword = await bcrypt.hash(dto.password, 10);
 
-    return this.prisma.user.create({
-      data: {
-        companyId,
-        name: dto.name.trim(),
-        email,
-        password: hashedPassword,
-        phone: dto.phone,
-        role: dto.role,
-        status: UserStatus.ACTIVE,
-      },
-      select: this.safeUserSelect,
-    });
+    try {
+      return await this.prisma.user.create({
+        data: {
+          companyId,
+          name: dto.name.trim(),
+          email,
+          password: hashedPassword,
+          phone: normalizedPhone,
+          role: dto.role,
+          status: UserStatus.ACTIVE,
+        },
+        select: this.safeUserSelect,
+      });
+    } catch (err) {
+      if (this.isPrismaUniqueError(err)) {
+        throw new AppError(
+          'A user with this email or phone number already exists in your company',
+          409,
+        );
+      }
+      throw err;
+    }
   }
 
   async findAll(companyId: number, query: Record<string, any>) {
@@ -134,11 +192,33 @@ export class UsersService {
       );
     }
 
-    return this.prisma.user.update({
-      where: { id },
-      data: dto,
-      select: this.safeUserSelect,
-    });
+    const normalizedPhone =
+      dto.phone !== undefined ? this.normalizePhone(dto.phone) : undefined;
+
+    if (normalizedPhone !== undefined) {
+      await this.assertPhoneUnique(companyId, normalizedPhone, id);
+    }
+
+    try {
+      return await this.prisma.user.update({
+        where: { id },
+        data: {
+          ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+          ...(dto.role !== undefined ? { role: dto.role } : {}),
+          ...(dto.status !== undefined ? { status: dto.status } : {}),
+          ...(normalizedPhone !== undefined ? { phone: normalizedPhone } : {}),
+        },
+        select: this.safeUserSelect,
+      });
+    } catch (err) {
+      if (this.isPrismaUniqueError(err)) {
+        throw new AppError(
+          'This phone number is already used by another user in your company',
+          409,
+        );
+      }
+      throw err;
+    }
   }
 
   async remove(companyId: number, currentUserId: number, id: number) {
@@ -173,14 +253,31 @@ export class UsersService {
   ) {
     await this.findOne(companyId, userId);
 
-    return this.prisma.user.update({
-      where: { id: userId },
-      data: {
-        ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
-        ...(dto.phone !== undefined ? { phone: dto.phone.trim() } : {}),
-      },
-      select: this.safeUserSelect,
-    });
+    const normalizedPhone =
+      dto.phone !== undefined ? this.normalizePhone(dto.phone) : undefined;
+
+    if (normalizedPhone !== undefined) {
+      await this.assertPhoneUnique(companyId, normalizedPhone, userId);
+    }
+
+    try {
+      return await this.prisma.user.update({
+        where: { id: userId },
+        data: {
+          ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+          ...(normalizedPhone !== undefined ? { phone: normalizedPhone } : {}),
+        },
+        select: this.safeUserSelect,
+      });
+    } catch (err) {
+      if (this.isPrismaUniqueError(err)) {
+        throw new AppError(
+          'This phone number is already used by another user in your company',
+          409,
+        );
+      }
+      throw err;
+    }
   }
 
   async changePassword(
